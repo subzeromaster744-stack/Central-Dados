@@ -1,4 +1,7 @@
-import { DEPARTAMENTOS as DEP, SECOES, TURNOS, OLEOS, PRODUTOS_CF as PROD, CF_PH, CF_CONC, PH, oleoPorId } from './config.js';
+import { DEPARTAMENTOS as DEP, SECOES, TURNOS, PRODUTOS_CF as PROD, CF_PH, CF_CONC, PH } from './config.js';
+// Grupos (óleos do menu) vêm do servidor; a última lista fica no aparelho para abrir sem internet
+let OLEOS = [];
+const oleoPorId = (id) => OLEOS.find((o) => o.id === id);
 
 // ---------- utilidades ----------
 const $ = (id) => document.getElementById(id);
@@ -22,6 +25,11 @@ const quando = (s) => {
 };
 
 let CFG = { hoje: new Date().toISOString().slice(0, 10) };
+async function recarregaConfig() {
+  try { const r = await fetch('/api/config'); confereVersao(r); CFG = await r.json(); } catch {}
+  if (Array.isArray(CFG.oleos)) { OLEOS = CFG.oleos; try { localStorage.setItem('cd-oleos', JSON.stringify(OLEOS)); } catch {} }
+  else { try { OLEOS = JSON.parse(localStorage.getItem('cd-oleos')) || []; } catch {} }
+}
 let ME = null; // { id, login, nome, dep, turno, admin, trocar }
 let view = { v: 'menu' }, pilha = [], cfD = null;
 const cache = {};
@@ -69,7 +77,7 @@ async function baixar(path, nome) {
 }
 const cts = async (dep, novo) => (!novo && cache['cts' + dep]) || (cache['cts' + dep] = await api('/api/cts?dep=' + dep));
 const precos = async (dep, novo) => (!novo && cache['pr' + dep]) || (cache['pr' + dep] = await api('/api/precos?dep=' + dep));
-const grupos = async (dep, novo) => (!novo && cache['gr' + dep]) || (cache['gr' + dep] = await api('/api/grupos?dep=' + dep));
+const tanques = async (dep, novo) => (!novo && cache['gr' + dep]) || (cache['gr' + dep] = await api('/api/tanques?dep=' + dep));
 const tanquesDe = (gs, secao) => gs.filter((g) => g.secao === secao).map((g) => g.nome);
 const maquinas = async (dep, novo) => (!novo && cache['mq' + dep]) || (cache['mq' + dep] = await api('/api/maquinas?dep=' + dep));
 // "6,0 - 8,0" → [6, 8]
@@ -137,6 +145,14 @@ document.addEventListener('click', (e) => {
   const g = b.parentElement, inp = $(g.dataset.for); if (!inp) return;
   g.querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
   inp.value = b.dataset.v; inp.dispatchEvent(new Event('change'));
+});
+// vários botões ligados ao mesmo tempo (valor: lista separada por vírgula)
+const multi = (id, opts, vs = []) => `<input type="hidden" id="${id}" value="${esc(vs.join(','))}"><div class="seg multi" data-multi="${id}" role="group">${opts.map(([v, l]) => `<button type="button" data-v="${esc(v)}" class="${vs.includes(v) ? 'on' : ''}" aria-pressed="${vs.includes(v)}">${esc(l)}</button>`).join('')}</div>`;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.multi button'); if (!b) return;
+  const inp = $(b.parentElement.dataset.multi); if (!inp) return;
+  const on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+  inp.value = [...b.parentElement.querySelectorAll('button.on')].map((x) => x.dataset.v).join(','); inp.dispatchEvent(new Event('change'));
 });
 const val = (id) => $(id)?.value ?? '';
 const R = {
@@ -231,7 +247,7 @@ function botoesDe(dep, r, lcts) {
   // Fundidos I/II: só os óleos que têm máquina (CT) na usinagem escolhida
   const sc = multiSecao(dep) ? secaoSalva(dep) : '';
   const temMaq = (o) => !lcts || lcts.some((x) => x.tipo === o.tipo && (!sc || x.departamento === sc));
-  const oleos = OLEOS.filter((o) => o.deps.includes(dep) && temMaq(o));
+  const oleos = OLEOS.filter((o) => o.ativo && o.deps.includes(dep) && (!sc || o.secoes.includes(sc)) && temMaq(o));
   const b = (k, nome, sub, alvo, cls = '') => `<button class="tile" data-dep="${dep}" data-go='${esc(JSON.stringify(alvo))}' title="${esc(sub)}">${esc(nome)}</button>`;
   const esc_ = multiSecao(dep) ? `<div class="escolha" id="esc-${dep}"><span>Qual usinagem?</span>${seg('m-sec-' + dep, DEP[dep].secoes.map((x) => [x, SECOES[x]]), secaoSalva(dep))}</div>` : '';
   return `${esc_}<div class="tiles">${b('cf', 'Central de Fluidos', c ? `Último ${quando(c.data)}` : 'Sem registros', { v: 'cf', dep })}${oleos.map((o) => {
@@ -268,18 +284,18 @@ const aviso = (D) => (D !== ME.dep ? `<div class="warn">Lançando para <b>${esc(
 // ---------- Central de Fluidos (3 etapas) ----------
 async function vCF() {
   const D = depDaTela(null);
-  const [pr, gs] = await Promise.all([precos(D), grupos(D)]);
-  if (!cfD) cfD = { step: 1, secao: secaoTela(D), grupo: '', data: CFG.hoje, turno: ME.turno, ph: '', concentracao: '', produto: '', descricao: '', consumo: '', observacoes: '' };
+  const [pr, gs] = await Promise.all([precos(D), tanques(D)]);
+  if (!cfD) cfD = { step: 1, secao: secaoTela(D), tanque: '', data: CFG.hoje, turno: ME.turno, ph: '', concentracao: '', produto: '', descricao: '', consumo: '', observacoes: '' };
   const tqs = tanquesDe(gs, cfD.secao);
-  if (cfD.grupo && !tqs.includes(cfD.grupo)) cfD.grupo = '';
-  if (tqs.length === 1) cfD.grupo = tqs[0];
-  const sub = () => subtitulo(D, cfD.secao) + (cfD.grupo ? ' · ' + cfD.grupo : '');
+  if (cfD.tanque && !tqs.includes(cfD.tanque)) cfD.tanque = '';
+  if (tqs.length === 1) cfD.tanque = tqs[0];
+  const sub = () => subtitulo(D, cfD.secao) + (cfD.tanque ? ' · ' + cfD.tanque : '');
   titulo('Central de Fluidos', sub());
   const s = cfD.step;
   const passos = `<ol class="passos">${['Data e turno', 'Parâmetros', 'Consumo'].map((t, i) => `<li class="${i + 1 < s ? 'feito' : i + 1 === s ? 'on' : ''}"><span>${i + 1 < s ? '✓' : i + 1}</span>${t}</li>`).join('')}</ol>`;
   let body, regras;
   if (s === 1) {
-    body = `${campoSecao('c-sec', D, cfD.secao)}${tqs.length ? field('c-tq', 'Tanque', seg('c-tq', tqs, cfD.grupo)) : ''}${field('c-data', 'Data', tData('c-data', cfD.data))}${field('c-tur', 'Turno', seg('c-tur', TURNOS, cfD.turno))}`;
+    body = `${campoSecao('c-sec', D, cfD.secao)}${tqs.length ? field('c-tq', 'Tanque', seg('c-tq', tqs, cfD.tanque)) : ''}${field('c-data', 'Data', tData('c-data', cfD.data))}${field('c-tur', 'Turno', seg('c-tur', TURNOS, cfD.turno))}`;
     regras = [...(multiSecao(D) ? [['c-sec', R.req('A usinagem')]] : []), ...(tqs.length ? [['c-tq', R.req('O tanque')]] : []), ['c-data', R.data], ['c-tur', R.req('O turno')]];
   } else if (s === 2) {
     body = `<div class="grid2">${field('c-ph', 'pH', tNum('c-ph', cfD.ph), 1, CF_PH.join(' a '))}${field('c-conc', 'Concentração', tNum('c-conc', cfD.concentracao, '%'), 1, CF_CONC.join(' a ') + '%')}</div>`;
@@ -297,15 +313,15 @@ async function vCF() {
   }
   app.innerHTML = passos + aviso(D) + `<div class="card pad">${body}</div>
     <div class="acoes">${s > 1 ? '<button class="btn ghost" id="prev">Voltar</button>' : `<button class="btn ghost" id="toH">Histórico</button>`}<button class="btn" id="nx">${s < 3 ? 'Continuar' : 'Enviar registro'}</button></div>`;
-  const pega = () => { for (const [k, id] of [['secao', 'c-sec'], ['grupo', 'c-tq'], ['data', 'c-data'], ['turno', 'c-tur'], ['ph', 'c-ph'], ['concentracao', 'c-conc'], ['produto', 'c-prod'], ['descricao', 'c-desc'], ['consumo', 'c-cons'], ['observacoes', 'c-obs']]) if ($(id)) cfD[k] = $(id).value; };
+  const pega = () => { for (const [k, id] of [['secao', 'c-sec'], ['tanque', 'c-tq'], ['data', 'c-data'], ['turno', 'c-tur'], ['ph', 'c-ph'], ['concentracao', 'c-conc'], ['produto', 'c-prod'], ['descricao', 'c-desc'], ['consumo', 'c-cons'], ['observacoes', 'c-obs']]) if ($(id)) cfD[k] = $(id).value; };
   const custo = () => {
     if (!$('c-cost')) return;
     const p = pr[val('c-desc')], c = num(val('c-cons'));
     $('c-cost').textContent = p > 0 && isFinite(c) ? brl(p * c) : '—';
     $('c-unit').textContent = !val('c-desc') ? '' : p > 0 ? brl(p) + ' por unidade' : 'Produto sem preço cadastrado';
   };
-  if ($('c-sec')) $('c-sec').addEventListener('change', () => { pega(); cfD.grupo = ''; salvaSecao(D, cfD.secao); vCF(); });
-  if ($('c-tq')) $('c-tq').addEventListener('change', () => { cfD.grupo = val('c-tq'); titulo('Central de Fluidos', sub()); });
+  if ($('c-sec')) $('c-sec').addEventListener('change', () => { pega(); cfD.tanque = ''; salvaSecao(D, cfD.secao); vCF(); });
+  if ($('c-tq')) $('c-tq').addEventListener('change', () => { cfD.tanque = val('c-tq'); titulo('Central de Fluidos', sub()); });
   live(regras, 'nx', custo);
   if (s === 3) { $('c-prod').addEventListener('change', () => { pega(); cfD.descricao = ''; vCF(); }); $('c-obs').oninput = pega; }
   if ($('toH')) $('toH').onclick = () => { pega(); go({ v: 'hist', id: 'cf', dep: D, sec: multiSecao(D) ? cfD.secao : '' }); };
@@ -315,7 +331,7 @@ async function vCF() {
     if (s < 3) { cfD.step++; vCF(); window.scrollTo(0, 0); return; }
     ocupado('nx', 'Enviando…', async () => {
       await api('/api/cf', { method: 'POST', body: { ...cfD, departamento: D, responsavel: ME.nome } });
-      const sc = cfD.secao, tq = cfD.grupo;
+      const sc = cfD.secao, tq = cfD.tanque;
       cfD = null;
       go({ v: 'ok', k: 'cf', msg: 'Central de Fluidos' + (multiSecao(D) ? ' · ' + SECOES[sc] : '') + (tq ? ' · ' + tq : ''), novo: { v: 'cf', dep: D, secao: sc }, hist: { v: 'hist', id: 'cf', dep: D, sec: multiSecao(D) ? sc : '' } });
     });
@@ -431,16 +447,16 @@ async function vHist() {
     const sum = `<div class="kpis"><div><small>Registros</small><b>${t.n.toLocaleString('pt-BR')}</b></div>${isCF ? '' : `<div><small>Reposição</small><b>${fmt(t.litros, 0)} L</b></div>`}<div><small>Custo</small><b>${brl(t.custo)}</b></div></div>`;
     if (!d.registros.length) { box.innerHTML = sum + '<div class="empty">Nenhum registro neste período.</div>'; return; }
     const nS = (r) => SECOES[r.secao] || '—';
-    const temTq = isCF && d.registros.some((r) => r.grupo);
+    const temTq = isCF && d.registros.some((r) => r.tanque);
     const cab0 = isCF ? ['Data', ...(temTq ? ['Tanque'] : []), 'Turno', 'pH', 'Conc.', 'Produto', 'Consumo', 'Custo', 'Responsável', 'Obs.'] : ['Data', 'CT', ...(o.conc ? ['Conc.'] : []), ...(o.ph ? ['pH'] : []), 'Reposição', 'Turno', 'Custo', 'Responsável'];
     const cab = ms ? [cab0[0], 'Usinagem', ...cab0.slice(1)] : cab0;
     const lin0 = (r) => isCF
-      ? [br(r.data), ...(temTq ? [r.grupo || '—'] : []), r.turno || '—', fmt(r.ph, 1), fmt(r.concentracao, 1) + '%', r.descricao, fmt(r.consumo, 0) + ' ' + (PROD[r.produto]?.un || ''), r.preco > 0 ? brl(r.consumo * r.preco) : '—', r.responsavel, r.observacoes]
+      ? [br(r.data), ...(temTq ? [r.tanque || '—'] : []), r.turno || '—', fmt(r.ph, 1), fmt(r.concentracao, 1) + '%', r.descricao, fmt(r.consumo, 0) + ' ' + (PROD[r.produto]?.un || ''), r.preco > 0 ? brl(r.consumo * r.preco) : '—', r.responsavel, r.observacoes]
       : [br(r.data), r.ct, ...(o.conc ? [r.concentracao != null ? fmt(r.concentracao, 1) + '%' : '—'] : []), ...(o.ph ? [r.ph != null ? fmt(r.ph, 1) : '—'] : []), fmt(r.reposicao, 0) + ' L', r.turno || '—', r.preco > 0 ? brl(r.reposicao * r.preco) : '—', r.responsavel];
     const lin = (r) => { const l = lin0(r); return ms ? [l[0], nS(r), ...l.slice(1)] : l; };
     const tab = `<div class="card tabela"><table><thead><tr>${cab.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${d.registros.map((r) => `<tr data-id="${r.id}" tabindex="0">${lin(r).map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
     const itens = `<div class="card lista regs">${d.registros.map((r) => isCF
-      ? `<button class="item" data-id="${r.id}"><div class="h"><span>${br(r.data)}${r.turno ? ' · ' + esc(r.turno) : ''}</span><span>${esc(r.descricao)} ${fmt(r.consumo, 0)}</span></div><div class="v">${ms ? `<span><b>${esc(nS(r))}</b></span>` : ''}${r.grupo ? `<span>Tanque <b>${esc(r.grupo)}</b></span>` : ''}<span>pH <b>${fmt(r.ph, 1)}</b></span><span>Conc. <b>${fmt(r.concentracao, 1)}%</b></span><span>${esc(r.responsavel)}</span>${r.observacoes ? `<span>“${esc(r.observacoes)}”</span>` : ''}</div></button>`
+      ? `<button class="item" data-id="${r.id}"><div class="h"><span>${br(r.data)}${r.turno ? ' · ' + esc(r.turno) : ''}</span><span>${esc(r.descricao)} ${fmt(r.consumo, 0)}</span></div><div class="v">${ms ? `<span><b>${esc(nS(r))}</b></span>` : ''}${r.tanque ? `<span>Tanque <b>${esc(r.tanque)}</b></span>` : ''}<span>pH <b>${fmt(r.ph, 1)}</b></span><span>Conc. <b>${fmt(r.concentracao, 1)}%</b></span><span>${esc(r.responsavel)}</span>${r.observacoes ? `<span>“${esc(r.observacoes)}”</span>` : ''}</div></button>`
       : `<button class="item" data-id="${r.id}"><div class="h"><span>${br(r.data)} · CT ${esc(r.ct)}</span><span>${fmt(r.reposicao, 0)} L</span></div><div class="v">${ms ? `<span><b>${esc(nS(r))}</b></span>` : ''}${r.concentracao != null ? `<span>Conc. <b>${fmt(r.concentracao, 1)}%</b></span>` : ''}${r.ph != null ? `<span>pH <b>${fmt(r.ph, 1)}</b></span>` : ''}<span>${esc(r.turno || 'sem turno')}</span><span>${esc(r.responsavel)}</span></div></button>`).join('')}</div>`;
     box.innerHTML = sum + tab + itens;
     const abre = (id) => { const r = d.registros.find((x) => x.id === +id); !podeMexer(r) ? verRegistro(r, o) : isCF ? editaCF(r, lista) : editaOleo(o, r, lista); };
@@ -454,7 +470,7 @@ function verRegistro(r, o) {
   const sc = SECOES[r.secao] && multiSecao(r.departamento) ? SECOES[r.secao] : '';
   const campos = o
     ? it('Data', br(r.data)) + it('Usinagem', sc) + it('CT', r.ct) + it('Concentração', r.concentracao != null ? fmt(r.concentracao, 1) + '%' : '') + it('pH', r.ph != null ? fmt(r.ph, 1) : '') + it('Reposição', fmt(r.reposicao, 0) + ' L') + it('Turno', r.turno) + it('Custo', r.preco > 0 ? brl(r.reposicao * r.preco) : '')
-    : it('Data', br(r.data)) + it('Usinagem', sc) + it('Tanque', r.grupo) + it('Turno', r.turno) + it('pH', fmt(r.ph, 1)) + it('Concentração', fmt(r.concentracao, 1) + '%') + it('Produto', r.descricao) + it('Consumo', fmt(r.consumo, 0) + ' ' + (PROD[r.produto]?.un || '')) + it('Custo', r.preco > 0 ? brl(r.consumo * r.preco) : '') + it('Observações', r.observacoes);
+    : it('Data', br(r.data)) + it('Usinagem', sc) + it('Tanque', r.tanque) + it('Turno', r.turno) + it('pH', fmt(r.ph, 1)) + it('Concentração', fmt(r.concentracao, 1) + '%') + it('Produto', r.descricao) + it('Consumo', fmt(r.consumo, 0) + ' ' + (PROD[r.produto]?.un || '')) + it('Custo', r.preco > 0 ? brl(r.consumo * r.preco) : '') + it('Observações', r.observacoes);
   folha('Registro', `<dl class="dados" style="margin-top:0">${it('Lançado por', r.responsavel)}${campos}</dl>
     <p class="hint">Só quem fez este registro${r.responsavel ? ` (${esc(r.responsavel)})` : ''} ou o admin pode alterar ou excluir.</p>
     <div class="row"><button class="btn ghost" data-close>Fechar</button></div>`);
@@ -488,12 +504,12 @@ async function editaOleo(o, r, recarrega) {
 }
 async function editaCF(r, recarrega) {
   const dk = r.departamento;
-  const gs = await grupos(dk).catch(() => []);
-  const tqs = (sc) => { const l = tanquesDe(gs, sc); return sc === r.secao && r.grupo && !l.includes(r.grupo) ? [...l, r.grupo] : l; };
+  const gs = await tanques(dk).catch(() => []);
+  const tqs = (sc) => { const l = tanquesDe(gs, sc); return sc === r.secao && r.tanque && !l.includes(r.tanque) ? [...l, r.tanque] : l; };
   const campoTq = (sc, v) => { const l = tqs(sc); return l.length ? field('e-tq', 'Tanque', seg('e-tq', l, v || (l.length === 1 ? l[0] : ''))) : ''; };
   const descs = (p) => (p ? PROD[p][dk].concat(p === r.produto && !PROD[p][dk].includes(r.descricao) ? [r.descricao] : []) : []);
   folha('Editar registro da Central', `<p class="hint" style="margin-top:0">Lançado por ${esc(r.responsavel)}${r.alterado_em ? ' · já editado' : ''}</p>
-    ${campoSecao('e-sec', dk, r.secao)}<div id="e-tq-box">${campoTq(r.secao, r.grupo)}</div><div class="grid2">${field('e-data', 'Data', tData('e-data', r.data))}${field('e-tur', 'Turno', sel('e-tur', TURNOS, r.turno))}${field('e-ph', 'pH', tNum('e-ph', r.ph), 1, CF_PH.join(' a '))}${field('e-conc', 'Concentração', tNum('e-conc', r.concentracao, '%'), 1, CF_CONC.join(' a ') + '%')}</div>
+    ${campoSecao('e-sec', dk, r.secao)}<div id="e-tq-box">${campoTq(r.secao, r.tanque)}</div><div class="grid2">${field('e-data', 'Data', tData('e-data', r.data))}${field('e-tur', 'Turno', sel('e-tur', TURNOS, r.turno))}${field('e-ph', 'pH', tNum('e-ph', r.ph), 1, CF_PH.join(' a '))}${field('e-conc', 'Concentração', tNum('e-conc', r.concentracao, '%'), 1, CF_CONC.join(' a ') + '%')}</div>
     ${field('e-prod', 'Produto', seg('e-prod', Object.keys(PROD).map((p) => [p, p.replace(/ \(.*\)$/, '')]), r.produto))}<div id="e-desc-box">${field('e-desc', 'Qual?', seg('e-desc', descs(r.produto), r.descricao))}</div>
     ${field('e-cons', 'Consumo', tNum('e-cons', r.consumo, PROD[r.produto]?.un || ''))}${field('e-obs', 'Observações', `<textarea id="e-obs" maxlength="1000">${esc(r.observacoes)}</textarea>`, 0)}` + rodapeEdicao, () => {
     const regras = [...(multiSecao(dk) ? [['e-sec', R.req('A usinagem')]] : []), ['e-tq', R.req('O tanque')], ['e-data', R.data], ['e-tur', R.req('O turno')], ['e-ph', R.faixa('O pH', CF_PH)], ['e-conc', R.faixa('A concentração', CF_CONC)], ['e-prod', R.req('O produto')], ['e-desc', R.req('A descrição')], ['e-cons', R.pos('O consumo')]];
@@ -508,7 +524,7 @@ async function editaCF(r, recarrega) {
       run();
     });
     $('sv').onclick = () => salvaFolha(async () => {
-      await api('/api/cf/' + r.id, { method: 'PUT', body: { secao: val('e-sec') || undefined, grupo: val('e-tq'), data: val('e-data'), turno: val('e-tur'), ph: val('e-ph'), concentracao: val('e-conc'), produto: val('e-prod'), descricao: val('e-desc'), consumo: val('e-cons'), observacoes: val('e-obs') } });
+      await api('/api/cf/' + r.id, { method: 'PUT', body: { secao: val('e-sec') || undefined, tanque: val('e-tq'), data: val('e-data'), turno: val('e-tur'), ph: val('e-ph'), concentracao: val('e-conc'), produto: val('e-prod'), descricao: val('e-desc'), consumo: val('e-cons'), observacoes: val('e-obs') } });
       layer.innerHTML = ''; recarrega(); toast('Registro atualizado');
     });
     $('dl').onclick = () => confirmaExclusao(`${br(r.data)} · ${esc(r.descricao)} · ${fmt(r.consumo, 0)}`, '/api/cf/' + r.id, recarrega);
@@ -519,15 +535,16 @@ async function editaCF(r, recarrega) {
 async function vAdmin() {
   if (!isAdmin()) { titulo('Admin'); app.innerHTML = '<div class="empty">Só o admin tem acesso a esta área.</div>'; return; }
   const tab = view.tab || 'us', dep = view.dep || ME.dep;
-  const semDep = tab === 'us' || tab === 'hi' || tab === 'gr';
+  const semDep = tab === 'us' || tab === 'hi' || tab === 'gr' || tab === 'ol';
   titulo('Admin', semDep ? 'Cadastros' : DEP[dep].nome);
-  app.innerHTML = `<div class="tabs">${[['us', 'Usuários'], ['gr', 'Grupos'], ['ct', 'Centros de trabalho'], ['pr', 'Preços da Central'], ['mq', 'Máquinas'], ['hi', 'Importar histórico']].map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+  app.innerHTML = `<div class="tabs">${[['us', 'Usuários'], ['ol', 'Grupos'], ['gr', 'Tanques'], ['ct', 'Centros de trabalho'], ['pr', 'Preços da Central'], ['mq', 'Máquinas'], ['hi', 'Importar histórico']].map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${semDep ? '' : field('a-dep', 'Departamento', seg('a-dep', Object.entries(DEP).map(([k, d]) => [k, d.nome]), dep), 0)}<div id="adm"><div class="load">Carregando…</div></div>`;
   app.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => { view.tab = b.dataset.t; vAdmin(); }));
   if ($('a-dep')) $('a-dep').onchange = () => { view.dep = val('a-dep') || ME.dep; vAdmin(); };
   const box = $('adm');
   if (tab === 'us') return admUsuarios(box);
-  if (tab === 'gr') return admGrupos(box);
+  if (tab === 'gr') return admTanques(box);
+  if (tab === 'ol') return admOleos(box);
   if (tab === 'ct') return admCTs(box, dep);
   if (tab === 'pr') return admPrecos(box, dep);
   if (tab === 'hi') return admHistorico(box);
@@ -575,36 +592,76 @@ async function admUsuarios(box) {
   $('u-novo').onclick = () => abre(null);
   box.querySelectorAll('[data-id]').forEach((b) => (b.onclick = () => abre(lista.find((x) => x.id === +b.dataset.id))));
 }
-async function admGrupos(box) {
-  const lista = await api('/api/admin/grupos');
+async function admOleos(box) {
+  const lista = await api('/api/admin/oleos');
   const secoes = Object.values(DEP).flatMap((d) => d.secoes);
-  const ultima = store.get('cd-gr-secao');
-  box.innerHTML = `<p class="hint" style="font-size:14px;margin-top:14px">Grupos são os tanques da Central de Fluidos. Quando a usinagem tem grupos, quem lança óleo, filtro e os outros produtos escolhe o tanque. Com um grupo só, ele entra sozinho.</p>
-    <h3>Novo grupo</h3>${field('g-nome', 'Nome', '<input id="g-nome" maxlength="60" autocomplete="off" placeholder="ex.: Ecocool">')}
+  const nomeSec = (x) => SECOES[x];
+  box.innerHTML = `<p class="hint" style="font-size:14px;margin-top:14px">Grupos são os botões de óleo do menu. Escolha em quais usinagens cada um aparece. Na Fundidos, o botão só aparece quando há CT daquele grupo na usinagem escolhida: depois de criar, cadastre os CTs em <b>Centros de trabalho</b>.</p>
+    <button class="btn" id="o-novo" style="width:100%">Novo grupo</button>
+    <h3>Grupos</h3><div class="regs-lista">${lista.map((o) => `<button class="item" data-id="${esc(o.id)}"><div class="h"><span>${esc(o.nome)}${o.ativo ? '' : ' <span class="badge">desativado</span>'}</span><span class="hint">${o.cts} CT(s)</span></div><div class="v"><span>${esc(o.secoes.map(nomeSec).join(', '))}</span><span>${o.conc ? `Conc. ${fmt(o.conc[0], 0)} a ${fmt(o.conc[1], 0)}%` : 'sem concentração'}</span><span>${o.ph ? 'pede pH' : 'sem pH'}</span></div></button>`).join('') || '<div class="empty">Nenhum grupo.</div>'}</div>`;
+  const recarrega = async () => { await recarregaConfig(); admOleos(box); };
+  const abre = (o) => folha(o ? 'Editar grupo' : 'Novo grupo', `
+    ${field('o-nome', 'Nome', `<input id="o-nome" maxlength="60" autocomplete="off" placeholder="ex.: Ecocool SYN 6002" value="${esc(o?.nome)}">`)}
+    ${field('o-sec', 'Usinagens', multi('o-sec', secoes.map((x) => [x, nomeSec(x)]), o?.secoes || []), 1, 'pode marcar mais de uma')}
+    ${field('o-pc', 'Pede concentração?', seg('o-pc', [['1', 'Sim'], ['0', 'Não']], o ? (o.conc ? '1' : '0') : '1'))}
+    <div class="grid2" id="o-faixa">${field('o-cmin', 'Mínimo', tNum('o-cmin', o?.conc ? o.conc[0] : 0, '%'))}${field('o-cmax', 'Máximo', tNum('o-cmax', o?.conc ? o.conc[1] : 40, '%'))}</div>
+    ${field('o-ph', 'Pede pH?', seg('o-ph', [['1', 'Sim'], ['0', 'Não']], o ? (o.ph ? '1' : '0') : '1'))}
+    ${o ? `<p class="hint" style="margin-top:-6px">${o.cts} CT(s) e ${o.registros} registro(s) neste grupo.</p>` : ''}
+    <div class="msg" id="sh-msg"></div><div class="row"><button class="btn" id="sv">Salvar</button></div>
+    ${o ? `<div class="row mt"><button class="btn ghost" id="o-at" style="color:${o.ativo ? 'var(--red)' : 'var(--blueD)'}">${o.ativo ? 'Desativar (some do menu)' : 'Reativar'}</button></div>${o.cts || o.registros ? '' : '<div class="row mt"><button class="btn ghost" id="o-del" style="color:var(--red)">Excluir grupo</button></div>'}` : ''}`, () => {
+    const pede = () => val('o-pc') === '1';
+    const regras = [['o-nome', (v) => (!v.trim() ? 'Informe o nome.' : lista.some((x) => x.id !== o?.id && x.nome.toLowerCase() === v.trim().toLowerCase()) ? 'Já existe um grupo com esse nome.' : '')],
+      ['o-sec', (v) => (!v ? 'Escolha pelo menos uma usinagem.' : '')],
+      ['o-cmin', (v) => (!pede() ? '' : R.pos('O mínimo')(v))], ['o-cmax', (v) => (!pede() ? '' : R.pos('O máximo')(v) || (num(v) <= num(val('o-cmin')) ? 'O máximo precisa ser maior que o mínimo.' : ''))]];
+    const run = live(regras, 'sv', () => { $('o-faixa').hidden = !pede(); });
+    $('o-pc').addEventListener('change', run);
+    const corpoO = (ativo) => ({ nome: val('o-nome').trim(), secoes: val('o-sec').split(',').filter(Boolean), conc: pede() ? [num(val('o-cmin')), num(val('o-cmax'))] : null, ph: val('o-ph') === '1', ativo });
+    $('sv').onclick = () => salvaFolha(async () => {
+      if (o) await api('/api/admin/oleos/' + encodeURIComponent(o.id), { method: 'PUT', body: corpoO(o.ativo) });
+      else await api('/api/admin/oleos', { method: 'POST', body: corpoO(true) });
+      layer.innerHTML = ''; await recarrega(); toast(o ? 'Grupo atualizado' : 'Grupo criado');
+    });
+    if (o) {
+      $('o-at').onclick = () => ocupado('o-at', 'Salvando…', async () => {
+        await api('/api/admin/oleos/' + encodeURIComponent(o.id), { method: 'PUT', body: { nome: o.nome, secoes: o.secoes, conc: o.conc, ph: o.ph, ativo: !o.ativo } });
+        layer.innerHTML = ''; await recarrega(); toast(o.ativo ? 'Grupo desativado' : 'Grupo reativado');
+      });
+      if ($('o-del')) $('o-del').onclick = () => ocupado('o-del', 'Excluindo…', async () => { await api('/api/admin/oleos/' + encodeURIComponent(o.id), { method: 'DELETE' }); layer.innerHTML = ''; await recarrega(); toast('Grupo excluído'); });
+    }
+  });
+  $('o-novo').onclick = () => abre(null);
+  box.querySelectorAll('[data-id]').forEach((b) => (b.onclick = () => abre(lista.find((x) => x.id === b.dataset.id))));
+}
+async function admTanques(box) {
+  const lista = await api('/api/admin/tanques');
+  const secoes = Object.values(DEP).flatMap((d) => d.secoes);
+  const ultima = store.get('cd-tq-secao');
+  box.innerHTML = `<p class="hint" style="font-size:14px;margin-top:14px">Tanques da Central de Fluidos. Quando a usinagem tem tanques, quem lança na Central (óleo, filtro e os outros produtos) escolhe em qual tanque. Com um tanque só, ele entra sozinho.</p>
+    <h3>Novo tanque</h3>${field('g-nome', 'Nome', '<input id="g-nome" maxlength="60" autocomplete="off" placeholder="ex.: Ecocool">')}
     ${field('g-sec', 'Usinagem', seg('g-sec', secoes.map((x) => [x, SECOES[x]]), secoes.includes(ultima) ? ultima : ''))}
-    <button class="btn" id="g-add" style="width:100%">Criar grupo</button>
-    ${secoes.map((sc) => { const l = lista.filter((g) => g.secao === sc); return `<h3>${esc(SECOES[sc])}</h3>${l.length ? `<div class="regs-lista">${l.map((g) => `<button class="item" data-id="${g.id}"><div class="h"><span>${esc(g.nome)}${g.ativo ? '' : ' <span class="badge">desativado</span>'}</span><span class="hint">${g.registros} registro(s)</span></div></button>`).join('')}</div>` : '<div class="empty">Nenhum grupo. Os registros desta usinagem não pedem tanque.</div>'}`; }).join('')}`;
-  const recarrega = () => { for (const k of Object.keys(DEP)) delete cache['gr' + k]; admGrupos(box); };
+    <button class="btn" id="g-add" style="width:100%">Criar tanque</button>
+    ${secoes.map((sc) => { const l = lista.filter((g) => g.secao === sc); return `<h3>${esc(SECOES[sc])}</h3>${l.length ? `<div class="regs-lista">${l.map((g) => `<button class="item" data-id="${g.id}"><div class="h"><span>${esc(g.nome)}${g.ativo ? '' : ' <span class="badge">desativado</span>'}</span><span class="hint">${g.registros} registro(s)</span></div></button>`).join('')}</div>` : '<div class="empty">Nenhum tanque. Os registros desta usinagem não pedem tanque.</div>'}`; }).join('')}`;
+  const recarrega = () => { for (const k of Object.keys(DEP)) delete cache['gr' + k]; admTanques(box); };
   const dup = (nome, sc, id) => lista.some((g) => g.id !== id && g.secao === sc && g.nome.toLowerCase() === nome.trim().toLowerCase());
-  live([['g-nome', (v) => (!v.trim() ? 'Informe o nome.' : dup(v, val('g-sec')) ? 'Já existe um grupo com esse nome nessa usinagem.' : '')], ['g-sec', R.req('A usinagem')]], 'g-add');
+  live([['g-nome', (v) => (!v.trim() ? 'Informe o nome.' : dup(v, val('g-sec')) ? 'Já existe um tanque com esse nome nessa usinagem.' : '')], ['g-sec', R.req('A usinagem')]], 'g-add');
   $('g-add').onclick = () => ocupado('g-add', 'Criando…', async () => {
-    store.set('cd-gr-secao', val('g-sec'));
-    await api('/api/admin/grupos', { method: 'POST', body: { nome: val('g-nome').trim(), secao: val('g-sec') } });
-    recarrega(); toast('Grupo criado');
+    store.set('cd-tq-secao', val('g-sec'));
+    await api('/api/admin/tanques', { method: 'POST', body: { nome: val('g-nome').trim(), secao: val('g-sec') } });
+    recarrega(); toast('Tanque criado');
   });
   box.querySelectorAll('[data-id]').forEach((b) => (b.onclick = () => {
     const g = lista.find((x) => x.id === +b.dataset.id);
-    folha('Editar grupo', `${field('ge-nome', 'Nome', `<input id="ge-nome" maxlength="60" value="${esc(g.nome)}">`)}
+    folha('Editar tanque', `${field('ge-nome', 'Nome', `<input id="ge-nome" maxlength="60" value="${esc(g.nome)}">`)}
       ${field('ge-sec', 'Usinagem', seg('ge-sec', secoes.map((x) => [x, SECOES[x]]), g.secao))}
       <p class="hint" style="margin-top:-6px">${g.registros} registro(s) neste tanque. Renomeando, eles passam a mostrar o nome novo.</p>
       <div class="msg" id="sh-msg"></div><div class="row"><button class="btn" id="sv">Salvar</button></div>
       <div class="row mt"><button class="btn ghost" id="ge-at" style="color:${g.ativo ? 'var(--red)' : 'var(--blueD)'}">${g.ativo ? 'Desativar (some dos novos registros)' : 'Reativar'}</button></div>
-      ${g.registros ? '' : '<div class="row mt"><button class="btn ghost" id="ge-del" style="color:var(--red)">Excluir grupo</button></div>'}`, () => {
-      live([['ge-nome', (v) => (!v.trim() ? 'Informe o nome.' : dup(v, val('ge-sec'), g.id) ? 'Já existe um grupo com esse nome nessa usinagem.' : '')], ['ge-sec', R.req('A usinagem')]], 'sv');
-      const salva = (ativo) => api('/api/admin/grupos/' + g.id, { method: 'PUT', body: { nome: val('ge-nome').trim(), secao: val('ge-sec'), ativo } });
-      $('sv').onclick = () => salvaFolha(async () => { await salva(!!g.ativo); layer.innerHTML = ''; recarrega(); toast('Grupo atualizado'); });
-      $('ge-at').onclick = () => ocupado('ge-at', 'Salvando…', async () => { await salva(!g.ativo); layer.innerHTML = ''; recarrega(); toast(g.ativo ? 'Grupo desativado' : 'Grupo reativado'); });
-      if ($('ge-del')) $('ge-del').onclick = () => ocupado('ge-del', 'Excluindo…', async () => { await api('/api/admin/grupos/' + g.id, { method: 'DELETE' }); layer.innerHTML = ''; recarrega(); toast('Grupo excluído'); });
+      ${g.registros ? '' : '<div class="row mt"><button class="btn ghost" id="ge-del" style="color:var(--red)">Excluir tanque</button></div>'}`, () => {
+      live([['ge-nome', (v) => (!v.trim() ? 'Informe o nome.' : dup(v, val('ge-sec'), g.id) ? 'Já existe um tanque com esse nome nessa usinagem.' : '')], ['ge-sec', R.req('A usinagem')]], 'sv');
+      const salva = (ativo) => api('/api/admin/tanques/' + g.id, { method: 'PUT', body: { nome: val('ge-nome').trim(), secao: val('ge-sec'), ativo } });
+      $('sv').onclick = () => salvaFolha(async () => { await salva(!!g.ativo); layer.innerHTML = ''; recarrega(); toast('Tanque atualizado'); });
+      $('ge-at').onclick = () => ocupado('ge-at', 'Salvando…', async () => { await salva(!g.ativo); layer.innerHTML = ''; recarrega(); toast(g.ativo ? 'Tanque desativado' : 'Tanque reativado'); });
+      if ($('ge-del')) $('ge-del').onclick = () => ocupado('ge-del', 'Excluindo…', async () => { await api('/api/admin/tanques/' + g.id, { method: 'DELETE' }); layer.innerHTML = ''; recarrega(); toast('Tanque excluído'); });
     });
   }));
 }
@@ -809,7 +866,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') layer.inne
 // ---------- partida ----------
 (async () => {
   faixaOffline();
-  try { const r = await fetch('/api/config'); confereVersao(r); CFG = await r.json(); } catch {}
+  await recarregaConfig();
   if (!store.get('cd-token')) return vLogin();
   try { ME = deUsuario(await api('/api/me')); }
   catch (e) { if (store.get('cd-token')) { app.innerHTML = `<div class="empty">${esc(e.message)}</div><div class="row mt"><button class="btn ghost" onclick="location.reload()">Tentar de novo</button></div>`; } return; }

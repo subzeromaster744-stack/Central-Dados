@@ -1,8 +1,20 @@
 // API do Central-Dados (registro da qualidade do óleo).
 // Tudo que começa com /api passa por aqui; o resto são os arquivos de /public.
 import {
-  DEPARTAMENTOS, SECOES, TURNOS, OLEOS, PRODUTOS_CF, CF_PH, CF_CONC, PH, oleoPorId,
+  DEPARTAMENTOS, SECOES, TURNOS, PRODUTOS_CF, CF_PH, CF_CONC, PH,
 } from '../public/config.js';
+
+// Grupos = óleos do menu (tabela oleos; o admin cria e escolhe as usinagens). Carregados a cada requisição.
+let OLEOS = [];
+const oleoPorId = (id) => OLEOS.find((o) => o.id === id);
+const deOleo = (r) => {
+  const secoes = String(r.secoes || '').split(',').filter(Boolean);
+  return {
+    id: r.id, nome: r.nome, tipo: r.tipo, conc: r.conc_min == null || r.conc_max == null ? null : [r.conc_min, r.conc_max], ph: !!r.ph,
+    secoes, deps: Object.keys(DEPARTAMENTOS).filter((d) => DEPARTAMENTOS[d].secoes.some((x) => secoes.includes(x))), ativo: !!r.ativo, ordem: r.ordem,
+  };
+};
+const carregaOleos = async (env) => { OLEOS = (await env.DB.prepare('SELECT * FROM oleos ORDER BY ordem, nome COLLATE NOCASE').all()).results.map(deOleo); };
 
 // ---------- utilidades ----------
 const json = (data, status = 200) =>
@@ -94,6 +106,7 @@ async function validaMI(env, b, atual) {
   if (!o) falha(400, 'Tipo de óleo inválido.');
   const dep = exigeDep(b.departamento ?? atual?.departamento);
   if (!o.deps.includes(dep)) falha(400, `${o.nome} não é usado em ${DEPARTAMENTOS[dep].nome}.`);
+  if (!atual && !o.ativo) falha(400, `${o.nome} está desativado.`);
   const ct = texto(b.ct, 30);
   if (!ct) falha(400, 'O CT não pode ficar vazio.');
   const cad = await env.DB.prepare('SELECT * FROM cts WHERE ct = ? AND tipo = ?').bind(ct, o.tipo).first();
@@ -105,6 +118,7 @@ async function validaMI(env, b, atual) {
   // a seção vem do CT; sem CT cadastrado (registro antigo), da escolha na tela
   const secao = cad && DEPARTAMENTOS[dep].secoes.includes(cad.departamento) ? cad.departamento : secaoDoDep(dep, b.secao ?? atual?.secao);
   if (b.secao && DEPARTAMENTOS[dep].secoes.length > 1 && b.secao !== secao) falha(400, `O CT ${ct} é de ${SECOES[secao]}, não de ${SECOES[b.secao] || b.secao}.`);
+  if (!atual && !o.secoes.includes(secao)) falha(400, `${o.nome} não é usado em ${SECOES[secao]}.`);
   const v = {
     tipo: o.id, departamento: dep, secao, data: data(b.data), ct,
     concentracao: o.conc ? faixa('A concentração', b.concentracao, o.conc) : null,
@@ -119,13 +133,13 @@ async function validaMI(env, b, atual) {
 
 // ---------- central de fluidos ----------
 const SECOES_TODAS = Object.values(DEPARTAMENTOS).flatMap((d) => d.secoes);
-const gruposAtivos = async (env, secao) =>
-  (await env.DB.prepare('SELECT nome FROM grupos WHERE secao = ? AND ativo = 1 ORDER BY nome COLLATE NOCASE').bind(secao).all()).results.map((g) => g.nome);
-// tanque do registro: obrigatório quando a seção tem grupos; com um só, entra sozinho
-async function grupoCF(env, secao, v, atual) {
-  const gs = await gruposAtivos(env, secao);
+const tanquesAtivos = async (env, secao) =>
+  (await env.DB.prepare('SELECT nome FROM tanques WHERE secao = ? AND ativo = 1 ORDER BY nome COLLATE NOCASE').bind(secao).all()).results.map((g) => g.nome);
+// tanque do registro: obrigatório quando a seção tem tanques; com um só, entra sozinho
+async function tanqueCF(env, secao, v, atual) {
+  const gs = await tanquesAtivos(env, secao);
   const g = texto(v, 60);
-  const manter = atual && atual.secao === secao && atual.grupo && g === atual.grupo; // grupo antigo ou desativado
+  const manter = atual && atual.secao === secao && atual.tanque && g === atual.tanque; // tanque antigo ou desativado
   if (manter) return g;
   if (!gs.length) return null;
   const achou = gs.find((x) => x.toLowerCase() === g.toLowerCase());
@@ -145,7 +159,7 @@ async function validaCF(env, b, atual) {
     produto, descricao, consumo: naoNegativo('O consumo', b.consumo),
     observacoes: texto(b.observacoes, 1000),
   };
-  v.grupo = await grupoCF(env, v.secao, b.grupo === undefined ? atual?.grupo : b.grupo, atual);
+  v.tanque = await tanqueCF(env, v.secao, b.tanque === undefined ? atual?.tanque : b.tanque, atual);
   const mesma = atual && atual.descricao === descricao && atual.preco > 0;
   if (mesma) v.preco = atual.preco;
   else {
@@ -272,7 +286,7 @@ async function feed(env, url, qual) {
       responsavel: x.responsavel, periodo: x.turno, departamento: DEP_SP[x.departamento] || x.departamento, secao: SECOES[x.secao] || '',
     } : {
       id_app: x.id, id_unico: `central-dados-cf-${x.id}`, data: x.data, data_br: br(x.data), hora: horaBR(x.criado_em), periodo: periodoCF(x.turno),
-      ph: x.ph, concentracao: x.concentracao, departamento: DEP_SP[x.departamento] || x.departamento, secao: SECOES[x.secao] || '', tanque: x.grupo,
+      ph: x.ph, concentracao: x.concentracao, departamento: DEP_SP[x.departamento] || x.departamento, secao: SECOES[x.secao] || '', tanque: x.tanque,
       observacoes: x.observacoes, produto: x.produto, desc_produto: x.descricao, consumo: x.consumo, custo: x.preco,
       custo_total: custo(x.consumo), filtro: 1, responsavel: x.responsavel,
     };
@@ -294,8 +308,9 @@ async function api(req, env, url) {
   const p = url.pathname.replace(/\/+$/, '');
   const m = req.method;
   const seg = p.split('/').slice(2).map(decodeURIComponent); // depois de /api
+  await carregaOleos(env);
 
-  if (p === '/api/config') return json({ hoje: hojeBR() });
+  if (p === '/api/config') return json({ hoje: hojeBR(), oleos: OLEOS });
 
   // ---- feed RSS para o Power Automate levar os registros às listas do SharePoint ----
   if (m === 'GET' && (p === '/api/feed/mi' || p === '/api/feed/cf')) return feed(env, url, p.endsWith('/mi') ? 'mi' : 'cf');
@@ -364,10 +379,10 @@ async function api(req, env, url) {
     return json(r.results);
   }
 
-  if (m === 'GET' && p === '/api/grupos') {
+  if (m === 'GET' && p === '/api/tanques') {
     const dep = podeDep(u, url.searchParams.get('dep'));
     const s = DEPARTAMENTOS[dep].secoes;
-    const r = await env.DB.prepare(`SELECT id, nome, secao FROM grupos WHERE ativo = 1 AND secao IN (${s.map(() => '?').join(',')}) ORDER BY nome COLLATE NOCASE`).bind(...s).all();
+    const r = await env.DB.prepare(`SELECT id, nome, secao FROM tanques WHERE ativo = 1 AND secao IN (${s.map(() => '?').join(',')}) ORDER BY nome COLLATE NOCASE`).bind(...s).all();
     return json(r.results);
   }
 
@@ -433,7 +448,7 @@ async function api(req, env, url) {
   // ---- central de fluidos ----
   if (seg[0] === 'cf') {
     if (m === 'GET' && seg.length === 1) {
-      const f = filtros(url, ['descricao', 'produto', 'observacoes', 'responsavel', 'grupo'], u);
+      const f = filtros(url, ['descricao', 'produto', 'observacoes', 'responsavel', 'tanque'], u);
       const w = f.where.join(' AND ');
       const lim = Math.min(+url.searchParams.get('limite') || 200, 1000);
       const [rows, tot] = await Promise.all([
@@ -446,8 +461,8 @@ async function api(req, env, url) {
       const b = await corpo(req);
       podeDep(u, b.departamento);
       const v = await validaCF(env, b);
-      const r = await env.DB.prepare(`INSERT INTO registros_cf (departamento, secao, grupo, data, turno, ph, concentracao, produto, descricao, consumo, preco, observacoes, responsavel, usuario_id, criado_em)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(v.departamento, v.secao, v.grupo, v.data, v.turno, v.ph, v.concentracao, v.produto, v.descricao, v.consumo, v.preco, v.observacoes, u.nome, u.id, agora()).first();
+      const r = await env.DB.prepare(`INSERT INTO registros_cf (departamento, secao, tanque, data, turno, ph, concentracao, produto, descricao, consumo, preco, observacoes, responsavel, usuario_id, criado_em)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(v.departamento, v.secao, v.tanque, v.data, v.turno, v.ph, v.concentracao, v.produto, v.descricao, v.consumo, v.preco, v.observacoes, u.nome, u.id, agora()).first();
       return json(r, 201);
     }
     const id = +seg[1];
@@ -459,8 +474,8 @@ async function api(req, env, url) {
     if (m === 'PUT' && seg.length === 2) {
       if (atual.excluido_em) falha(409, 'Esse registro foi excluído.');
       const v = await validaCF(env, { ...(await corpo(req)), departamento: atual.departamento }, atual);
-      const r = await env.DB.prepare(`UPDATE registros_cf SET secao=?, grupo=?, data=?, turno=?, ph=?, concentracao=?, produto=?, descricao=?, consumo=?, preco=?, observacoes=?, alterado_em=? WHERE id=? RETURNING *`)
-        .bind(v.secao, v.grupo, v.data, v.turno, v.ph, v.concentracao, v.produto, v.descricao, v.consumo, v.preco, v.observacoes, agora(), id).first();
+      const r = await env.DB.prepare(`UPDATE registros_cf SET secao=?, tanque=?, data=?, turno=?, ph=?, concentracao=?, produto=?, descricao=?, consumo=?, preco=?, observacoes=?, alterado_em=? WHERE id=? RETURNING *`)
+        .bind(v.secao, v.tanque, v.data, v.turno, v.ph, v.concentracao, v.produto, v.descricao, v.consumo, v.preco, v.observacoes, agora(), id).first();
       return json(r);
     }
     if (m === 'DELETE' && seg.length === 2) {
@@ -486,11 +501,11 @@ async function api(req, env, url) {
   }
   if (m === 'GET' && p === '/api/exportar/cf.csv') {
     if (!u.admin) falha(403, 'Só o admin pode exportar.');
-    const f = filtros(url, ['descricao', 'produto', 'observacoes', 'responsavel', 'grupo'], u);
+    const f = filtros(url, ['descricao', 'produto', 'observacoes', 'responsavel', 'tanque'], u);
     const r = await env.DB.prepare(`SELECT * FROM registros_cf WHERE ${f.where.join(' AND ')} ORDER BY data, id`).bind(...f.args).all();
     return csv(`central-de-fluidos-${f.dep}.csv`,
       ['ID', 'Data', 'Turno', 'pH', 'Concentração (%)', 'Produto', 'Descrição', 'Consumo', 'Preço (R$)', 'Custo (R$)', 'Observações', 'Responsável', 'Departamento', 'Seção', 'Tanque', 'Criado em'],
-      r.results.map((x) => [x.id, x.data, x.turno, x.ph, x.concentracao, x.produto, x.descricao, x.consumo, x.preco, +(x.consumo * x.preco).toFixed(2), x.observacoes, x.responsavel, DEPARTAMENTOS[x.departamento]?.nome, SECOES[x.secao] || '', x.grupo || '', x.criado_em]));
+      r.results.map((x) => [x.id, x.data, x.turno, x.ph, x.concentracao, x.produto, x.descricao, x.consumo, x.preco, +(x.consumo * x.preco).toFixed(2), x.observacoes, x.responsavel, DEPARTAMENTOS[x.departamento]?.nome, SECOES[x.secao] || '', x.tanque || '', x.criado_em]));
   }
 
   falha(404, 'Rota não encontrada.');
@@ -538,38 +553,83 @@ async function admin(req, env, seg, m, eu) {
     }
   }
 
-  // ---- grupos (tanques da Central de Fluidos) ----
-  if (seg[0] === 'grupos') {
+  // ---- grupos (óleos do menu) ----
+  if (seg[0] === 'oleos') {
     const dados = async (b, id) => {
       const nome = texto(b.nome, 60); if (!nome) falha(400, 'Informe o nome do grupo.');
-      const secao = texto(b.secao, 40); if (!SECOES_TODAS.includes(secao)) falha(400, 'Escolha a usinagem do grupo.');
-      const dup = await env.DB.prepare('SELECT id FROM grupos WHERE secao = ? AND nome = ? COLLATE NOCASE AND id <> ?').bind(secao, nome, id || 0).first();
-      if (dup) falha(409, `Já existe o grupo "${nome}" em ${SECOES[secao]}.`);
+      const secoes = [...new Set((Array.isArray(b.secoes) ? b.secoes : []).map(String))].filter((x) => SECOES_TODAS.includes(x));
+      if (!secoes.length) falha(400, 'Escolha pelo menos uma usinagem.');
+      let conc = null;
+      if (b.conc) {
+        const a = num(b.conc[0]), z = num(b.conc[1]);
+        if (isNaN(a) || isNaN(z) || a < 0 || z <= a) falha(400, 'Faixa de concentração inválida: o mínimo precisa ser menor que o máximo.');
+        conc = [a, z];
+      }
+      const dup = await env.DB.prepare(`SELECT id FROM oleos WHERE id <> ? AND (nome = ? COLLATE NOCASE${id ? '' : ' OR tipo = ? COLLATE NOCASE'})`).bind(id || '', nome, ...(id ? [] : [nome])).first();
+      if (dup) falha(409, `Já existe um grupo chamado "${nome}".`);
+      return { nome, secoes: SECOES_TODAS.filter((x) => secoes.includes(x)).join(','), conc_min: conc ? conc[0] : null, conc_max: conc ? conc[1] : null, ph: b.ph ? 1 : 0, ativo: b.ativo === false ? 0 : 1 };
+    };
+    const uso = `(SELECT COUNT(*) FROM cts WHERE cts.tipo = o.tipo) AS cts, (SELECT COUNT(*) FROM registros_mi r WHERE r.tipo = o.id) AS registros`;
+    if (m === 'GET' && seg.length === 1) {
+      const r = await env.DB.prepare(`SELECT o.*, ${uso} FROM oleos o ORDER BY o.ordem, o.nome COLLATE NOCASE`).all();
+      return json(r.results.map((x) => ({ ...deOleo(x), cts: x.cts, registros: x.registros })));
+    }
+    if (m === 'POST' && seg.length === 1) {
+      const v = await dados(await corpo(req));
+      const base = semAcento(v.nome).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'grupo';
+      let id = base, n = 1;
+      while (oleoPorId(id)) id = `${base}-${++n}`;
+      const ordem = Math.max(0, ...OLEOS.map((o) => o.ordem || 0)) + 1;
+      await env.DB.prepare('INSERT INTO oleos (id, nome, tipo, conc_min, conc_max, ph, secoes, ativo, ordem) VALUES (?,?,?,?,?,?,?,1,?)')
+        .bind(id, v.nome, v.nome, v.conc_min, v.conc_max, v.ph, v.secoes, ordem).run();
+      return json({ id }, 201);
+    }
+    const o = await env.DB.prepare(`SELECT o.*, ${uso} FROM oleos o WHERE o.id = ?`).bind(seg[1] || '').first();
+    if (!o) falha(404, 'Grupo não encontrado.');
+    if (m === 'PUT' && seg.length === 2) {
+      const v = await dados(await corpo(req), o.id);
+      await env.DB.prepare('UPDATE oleos SET nome=?, conc_min=?, conc_max=?, ph=?, secoes=?, ativo=? WHERE id=?').bind(v.nome, v.conc_min, v.conc_max, v.ph, v.secoes, v.ativo, o.id).run();
+      return json({ ok: true });
+    }
+    if (m === 'DELETE' && seg.length === 2) {
+      if (o.cts || o.registros) falha(409, `Esse grupo tem ${o.cts} CT(s) e ${o.registros} registro(s). Desative em vez de excluir.`);
+      await env.DB.prepare('DELETE FROM oleos WHERE id = ?').bind(o.id).run();
+      return json({ ok: true });
+    }
+  }
+
+  // ---- tanques da Central de Fluidos ----
+  if (seg[0] === 'tanques') {
+    const dados = async (b, id) => {
+      const nome = texto(b.nome, 60); if (!nome) falha(400, 'Informe o nome do tanque.');
+      const secao = texto(b.secao, 40); if (!SECOES_TODAS.includes(secao)) falha(400, 'Escolha a usinagem do tanque.');
+      const dup = await env.DB.prepare('SELECT id FROM tanques WHERE secao = ? AND nome = ? COLLATE NOCASE AND id <> ?').bind(secao, nome, id || 0).first();
+      if (dup) falha(409, `Já existe o tanque "${nome}" em ${SECOES[secao]}.`);
       return { nome, secao, ativo: b.ativo === false ? 0 : 1 };
     };
     if (m === 'GET' && seg.length === 1) {
-      const r = await env.DB.prepare(`SELECT g.*, (SELECT COUNT(*) FROM registros_cf c WHERE c.secao = g.secao AND c.grupo = g.nome AND c.excluido_em IS NULL) AS registros
-        FROM grupos g ORDER BY g.secao, g.ativo DESC, g.nome COLLATE NOCASE`).all();
+      const r = await env.DB.prepare(`SELECT g.*, (SELECT COUNT(*) FROM registros_cf c WHERE c.secao = g.secao AND c.tanque = g.nome AND c.excluido_em IS NULL) AS registros
+        FROM tanques g ORDER BY g.secao, g.ativo DESC, g.nome COLLATE NOCASE`).all();
       return json(r.results);
     }
     if (m === 'POST' && seg.length === 1) {
       const v = await dados(await corpo(req));
-      const r = await env.DB.prepare('INSERT INTO grupos (nome, secao, ativo, criado_em) VALUES (?,?,1,?) RETURNING *').bind(v.nome, v.secao, agora()).first();
+      const r = await env.DB.prepare('INSERT INTO tanques (nome, secao, ativo, criado_em) VALUES (?,?,1,?) RETURNING *').bind(v.nome, v.secao, agora()).first();
       return json(r, 201);
     }
     const id = +seg[1];
-    const g = Number.isInteger(id) && (await env.DB.prepare('SELECT * FROM grupos WHERE id = ?').bind(id).first());
-    if (!g) falha(404, 'Grupo não encontrado.');
+    const g = Number.isInteger(id) && (await env.DB.prepare('SELECT * FROM tanques WHERE id = ?').bind(id).first());
+    if (!g) falha(404, 'Tanque não encontrado.');
     if (m === 'PUT' && seg.length === 2) {
       const v = await dados(await corpo(req), id);
-      const ops = [env.DB.prepare('UPDATE grupos SET nome = ?, secao = ?, ativo = ? WHERE id = ?').bind(v.nome, v.secao, v.ativo, id)];
+      const ops = [env.DB.prepare('UPDATE tanques SET nome = ?, secao = ?, ativo = ? WHERE id = ?').bind(v.nome, v.secao, v.ativo, id)];
       // renomeou na mesma usinagem: os registros acompanham o nome novo
-      if (v.secao === g.secao && v.nome !== g.nome) ops.push(env.DB.prepare('UPDATE registros_cf SET grupo = ? WHERE secao = ? AND grupo = ?').bind(v.nome, g.secao, g.nome));
+      if (v.secao === g.secao && v.nome !== g.nome) ops.push(env.DB.prepare('UPDATE registros_cf SET tanque = ? WHERE secao = ? AND tanque = ?').bind(v.nome, g.secao, g.nome));
       await env.DB.batch(ops);
       return json({ ...g, ...v });
     }
     if (m === 'DELETE' && seg.length === 2) {
-      await env.DB.prepare('DELETE FROM grupos WHERE id = ?').bind(id).run();
+      await env.DB.prepare('DELETE FROM tanques WHERE id = ?').bind(id).run();
       return json({ ok: true });
     }
   }
