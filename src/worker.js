@@ -246,7 +246,7 @@ async function feed(env, url, qual) {
   if (!env.FEED_KEY) falha(403, 'Feed desligado. Configure o Secret FEED_KEY na Cloudflare.');
   if (!(await igual(url.searchParams.get('chave') || '', env.FEED_KEY))) falha(401, 'Chave do feed inválida.');
   const tabela = qual === 'mi' ? 'registros_mi' : 'registros_cf';
-  const r = await env.DB.prepare(`SELECT * FROM ${tabela} WHERE origem IS NULL AND excluido_em IS NULL ORDER BY id DESC LIMIT 100`).all();
+  const r = await env.DB.prepare(`SELECT * FROM ${tabela} WHERE origem IS NULL AND excluido_em IS NULL ORDER BY id DESC LIMIT 500`).all();
   const itens = r.results.map((x) => {
     const custo = (q) => +(q * (x.preco || 0)).toFixed(2);
     const dados = qual === 'mi' ? {

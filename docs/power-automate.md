@@ -6,7 +6,7 @@ SharePoint): não precisa de licença premium nem de app registrado pela TI.
 
 - O gatilho de RSS verifica o feed **a cada 30 minutos** (mínimo do conector). O item chega na
   lista até meia hora depois do registro.
-- Só registros **novos feitos no app** entram no feed (os importados do SharePoint ficam de fora).
+- Só registros **novos feitos no app** entram no feed (os importados do SharePoint ficam de fora). O feed mostra os 500 mais recentes; cada item novo vira uma execução do fluxo.
 - Editar ou excluir no app **não** altera o item que já foi para a lista.
 
 ## 1. Chave do feed (Cloudflare, uma vez)
