@@ -228,6 +228,46 @@ function podeDep(u, dep) {
   return dep;
 }
 
+// ---------- feed RSS (integração com SharePoint via Power Automate) ----------
+// Cada registro feito no app vira um item do feed; o resumo (description) traz um JSON
+// com as mesmas colunas das listas antigas do SharePoint. Registros importados do
+// SharePoint (origem preenchida) ficam de fora, porque já estão lá.
+const DEP_SP = { Eixos: 'BR-SC-JGS-WEL-10-M1:DEP Usinagem Eixos', Fundidos: 'BR-SC-JGS-WEL-10-M1:DEP Usinagem de Fundidos' };
+const horaBR = (iso) => {
+  const d = new Date(Date.parse(iso) - 3 * 3600e3);
+  if (isNaN(d)) return '';
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${p2(d.getUTCDate())}/${p2(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+};
+const br = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '');
+const periodoCF = (t) => String(t || '').replace(/^(\d)° Turno$/, '$1º turno');
+const xml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+async function feed(env, url, qual) {
+  if (!env.FEED_KEY) falha(403, 'Feed desligado. Configure o Secret FEED_KEY na Cloudflare.');
+  if (!(await igual(url.searchParams.get('chave') || '', env.FEED_KEY))) falha(401, 'Chave do feed inválida.');
+  const tabela = qual === 'mi' ? 'registros_mi' : 'registros_cf';
+  const r = await env.DB.prepare(`SELECT * FROM ${tabela} WHERE origem IS NULL AND excluido_em IS NULL ORDER BY id DESC LIMIT 100`).all();
+  const itens = r.results.map((x) => {
+    const custo = (q) => +(q * (x.preco || 0)).toFixed(2);
+    const dados = qual === 'mi' ? {
+      id_app: x.id, data: x.data, data_br: br(x.data), hora: horaBR(x.criado_em), ct: x.ct,
+      concentracao: x.concentracao, reposicao_oleo: x.reposicao, ph: x.ph, custo_produto: x.preco,
+      custo_total: custo(x.reposicao), mql: x.tipo === 'mql' ? 'Sim' : 'Não', tipo: oleoPorId(x.tipo)?.tipo === 'DIAGRIND 535/25 AVEX' ? 'DIAGRIND 535/25 AVEX' : oleoPorId(x.tipo)?.nome || x.tipo,
+      responsavel: x.responsavel, periodo: x.turno, departamento: DEP_SP[x.departamento] || x.departamento, secao: SECOES[x.secao] || '',
+    } : {
+      id_app: x.id, id_unico: `central-dados-cf-${x.id}`, data: x.data, data_br: br(x.data), hora: horaBR(x.criado_em), periodo: periodoCF(x.turno),
+      ph: x.ph, concentracao: x.concentracao, departamento: DEP_SP[x.departamento] || x.departamento, secao: SECOES[x.secao] || '',
+      observacoes: x.observacoes, produto: x.produto, desc_produto: x.descricao, consumo: x.consumo, custo: x.preco,
+      custo_total: custo(x.consumo), filtro: 1, responsavel: x.responsavel,
+    };
+    const titulo = qual === 'mi' ? `${dados.tipo} · CT ${x.ct} · ${x.data}` : `Central de Fluidos · ${x.descricao} · ${x.data}`;
+    return `<item><title>${xml(titulo)}</title><link>${xml(url.origin + '/')}</link><guid isPermaLink="false">central-dados-${qual}-${x.id}</guid><pubDate>${new Date(x.criado_em).toUTCString()}</pubDate><description><![CDATA[${JSON.stringify(dados).replace(/]]>/g, ']]]]><![CDATA[>')}]]></description></item>`;
+  });
+  const nome = qual === 'mi' ? 'Máquinas individuais' : 'Central de Fluidos';
+  const corpo = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Central-Dados · ${nome}</title><link>${xml(url.origin + '/')}</link><description>Registros novos do app Qualidade do óleo</description><language>pt-BR</language>${itens.join('')}</channel></rss>`;
+  return new Response(corpo, { headers: { 'content-type': 'application/rss+xml; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
 // ---------- rotas ----------
 async function api(req, env, url) {
   const p = url.pathname.replace(/\/+$/, '');
@@ -235,6 +275,9 @@ async function api(req, env, url) {
   const seg = p.split('/').slice(2).map(decodeURIComponent); // depois de /api
 
   if (p === '/api/config') return json({ hoje: hojeBR() });
+
+  // ---- feed RSS para o Power Automate levar os registros às listas do SharePoint ----
+  if (m === 'GET' && (p === '/api/feed/mi' || p === '/api/feed/cf')) return feed(env, url, p.endsWith('/mi') ? 'mi' : 'cf');
 
   // ---- login ----
   if (p === '/api/login' && m === 'POST') {
