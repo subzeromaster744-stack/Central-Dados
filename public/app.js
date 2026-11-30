@@ -25,7 +25,7 @@ let CFG = { hoje: new Date().toISOString().slice(0, 10) };
 let ME = null; // { id, login, nome, dep, turno, admin, trocar }
 let view = { v: 'menu' }, pilha = [], cfD = null;
 const cache = {};
-const app = $('app'), ttl = $('ttl'), back = $('back'), layer = $('layer'), meBtn = $('me');
+const app = $('app'), ttl = $('ttl'), back = $('back'), layer = $('layer'), meBtn = $('me'), inicioBtn = $('inicio');
 try { ['cd-perfil', 'cd-admin', 'cd-chave'].forEach((k) => localStorage.removeItem(k)); sessionStorage.removeItem('cd-admin'); } catch {}
 const isAdmin = () => !!ME?.admin;
 const deUsuario = (u) => ({ id: u.id, login: u.login, nome: u.nome, dep: u.departamento, turno: u.turno, admin: u.admin, trocar: u.trocar_senha });
@@ -69,6 +69,8 @@ async function baixar(path, nome) {
 }
 const cts = async (dep, novo) => (!novo && cache['cts' + dep]) || (cache['cts' + dep] = await api('/api/cts?dep=' + dep));
 const precos = async (dep, novo) => (!novo && cache['pr' + dep]) || (cache['pr' + dep] = await api('/api/precos?dep=' + dep));
+const grupos = async (dep, novo) => (!novo && cache['gr' + dep]) || (cache['gr' + dep] = await api('/api/grupos?dep=' + dep));
+const tanquesDe = (gs, secao) => gs.filter((g) => g.secao === secao).map((g) => g.nome);
 const maquinas = async (dep, novo) => (!novo && cache['mq' + dep]) || (cache['mq' + dep] = await api('/api/maquinas?dep=' + dep));
 // "6,0 - 8,0" → [6, 8]
 const faixaDe = (t) => { const m = String(t || '').match(/(\d+(?:[.,]\d+)?)\s*[-–a]\s*(\d+(?:[.,]\d+)?)/); return m ? [num(m[1]), num(m[2])] : null; };
@@ -95,11 +97,7 @@ function aplicaTema(t) {
   store.set('cd-tema', t === 'auto' ? null : t);
   if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
 }
-let pedidoInstalar = null;
-const instalado = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-const ehIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
-window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); pedidoInstalar = e; if (view.v === 'menu' && ME) render(); });
-window.addEventListener('appinstalled', () => { pedidoInstalar = null; toast('App instalado'); });
+// instalar como app: fica com o próprio navegador (menu ⋮ › Instalar app / Adicionar à tela inicial)
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 function faixaOffline() {
   let f = document.querySelector('.offline');
@@ -113,12 +111,14 @@ function go(v, empilha = true) { if (empilha) pilha.push(view); view = v; app.da
 back.onclick = () => { layer.innerHTML = ''; view = pilha.pop() || { v: 'menu' }; app.dataset.h = ''; render(); };
 const home = () => { pilha = []; go({ v: 'menu' }, false); };
 meBtn.onclick = () => go({ v: 'conta' });
+inicioBtn.onclick = () => { layer.innerHTML = ''; home(); };
 function titulo(t, sub) { ttl.innerHTML = esc(t) + (sub ? '<small>' + esc(sub) + '</small>' : ''); }
 async function render() {
   document.body.classList.toggle('largo', view.v === 'info' || view.v === 'hist');
   if (!ME) return vLogin();
   if (ME.trocar && view.v !== 'conta') { view = { v: 'conta' }; pilha = []; }
   back.hidden = view.v === 'menu' || (ME.trocar && view.v === 'conta');
+  inicioBtn.hidden = back.hidden;
   meBtn.hidden = view.v === 'conta';
   meBtn.innerHTML = `<span class="av">${esc(ME.nome.trim()[0] || '?').toUpperCase()}</span><span class="mt">${esc(ME.nome.split(' ')[0])}${isAdmin() ? ' · admin' : ''}</span>`;
   const v = { menu: vMenu, conta: vConta, cf: vCF, oil: vOil, ok: vOk, hist: vHist, admin: vAdmin, info: vInfo }[view.v] || vMenu;
@@ -178,7 +178,7 @@ function statusFaixa(id, faixa, txt, un = '') {
 // ---------- login e conta ----------
 function vLogin(msg) {
   titulo('Qualidade do óleo', 'Entrar');
-  back.hidden = true; meBtn.hidden = true; layer.innerHTML = '';
+  back.hidden = true; inicioBtn.hidden = true; meBtn.hidden = true; layer.innerHTML = '';
   app.innerHTML = `<div class="login card pad"><div class="marca">${gota('cf')}<div><b>Qualidade do óleo</b><span>Usinagem de Eixos e Fundidos</span></div></div>
     ${field('l-user', 'Usuário', '<input id="l-user" autocomplete="username" autocapitalize="none" spellcheck="false">', 0)}
     ${field('l-pass', 'Senha', '<input id="l-pass" type="password" autocomplete="current-password">', 0)}
@@ -213,11 +213,9 @@ function vConta() {
       ${field('s-nova', 'Nova senha', '<input id="s-nova" type="password" autocomplete="new-password">', 1, 'mínimo 4 caracteres')}
       ${field('s-conf', 'Repita a nova senha', '<input id="s-conf" type="password" autocomplete="new-password">')}
       <button class="btn" id="s-ok" style="width:100%">Salvar senha</button></div>
-    ${novo ? '' : `<div class="card pad mt2"><h3 style="margin-top:0">Aparência</h3>${field('s-tema', 'Tema', seg('s-tema', TEMAS, temaAtual()), 0)}
-      ${instalado() ? '' : `<h3>Instalar no celular</h3><p class="hint" style="font-size:15px;margin:0">${ehIOS() ? 'No iPhone, abra no Safari, toque em <b>Compartilhar</b> e depois em <b>Adicionar à Tela de Início</b>.' : 'No Android, toque no menu do Chrome (⋮) e em <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.'} O app abre em tela cheia, com ícone próprio.</p>${pedidoInstalar ? '<button class="btn mt" id="s-inst" style="width:100%">Instalar agora</button>' : ''}`}</div>`}
+    ${novo ? '' : `<div class="card pad mt2"><h3 style="margin-top:0">Aparência</h3>${field('s-tema', 'Tema', seg('s-tema', TEMAS, temaAtual()), 0)}</div>`}
     <button class="btn ghost sair" id="s-sair">Sair / trocar de usuário</button>`;
   if ($('s-tema')) $('s-tema').addEventListener('change', () => aplicaTema(val('s-tema')));
-  if ($('s-inst')) $('s-inst').onclick = async () => { pedidoInstalar.prompt(); await pedidoInstalar.userChoice.catch(() => {}); pedidoInstalar = null; vConta(); };
   live([...(novo ? [] : [['s-atual', R.req('A senha atual')]]), ['s-nova', (v) => (v.length < 4 ? 'A senha precisa ter pelo menos 4 caracteres.' : '')], ['s-conf', (v) => (v !== val('s-nova') ? 'As senhas não são iguais.' : '')]], 's-ok');
   $('s-ok').onclick = () => ocupado('s-ok', 'Salvando…', async () => {
     await api('/api/me/senha', { method: 'PUT', body: { atual: val('s-atual'), nova: val('s-nova') } });
@@ -228,25 +226,28 @@ function vConta() {
 }
 
 // ---------- início ----------
-function botoesDe(dep, r) {
+function botoesDe(dep, r, lcts) {
   const c = r.cf;
+  // Fundidos I/II: só os óleos que têm máquina (CT) na usinagem escolhida
+  const sc = multiSecao(dep) ? secaoSalva(dep) : '';
+  const temMaq = (o) => !lcts || lcts.some((x) => x.tipo === o.tipo && (!sc || x.departamento === sc));
+  const oleos = OLEOS.filter((o) => o.deps.includes(dep) && temMaq(o));
   const b = (k, nome, sub, alvo, cls = '') => `<button class="tile" data-dep="${dep}" data-go='${esc(JSON.stringify(alvo))}' title="${esc(sub)}">${esc(nome)}</button>`;
   const esc_ = multiSecao(dep) ? `<div class="escolha" id="esc-${dep}"><span>Qual usinagem?</span>${seg('m-sec-' + dep, DEP[dep].secoes.map((x) => [x, SECOES[x]]), secaoSalva(dep))}</div>` : '';
-  return `${esc_}<div class="tiles">${b('cf', 'Central de Fluidos', c ? `Último ${quando(c.data)}` : 'Sem registros', { v: 'cf', dep })}${OLEOS.filter((o) => o.deps.includes(dep)).map((o) => {
+  return `${esc_}<div class="tiles">${b('cf', 'Central de Fluidos', c ? `Último ${quando(c.data)}` : 'Sem registros', { v: 'cf', dep })}${oleos.map((o) => {
     const l = r.mi[o.id];
     return b(o.id, o.nome, l ? `Último ${quando(l.data)}` : 'Sem registros', { v: 'oil', id: o.id, dep });
-  }).join('')}</div>`;
+  }).join('')}</div>${sc && !oleos.length ? `<p class="hint">Nenhum óleo com máquina cadastrada em ${esc(SECOES[sc])}.</p>` : !sc && multiSecao(dep) ? '<p class="hint">Escolha a usinagem para ver os óleos dela.</p>' : ''}`;
 }
 async function vMenu() {
   const adm = isAdmin();
   titulo('Menu', adm ? 'Todos os departamentos' : DEP[ME.dep].nome);
   const deps = adm ? [ME.dep, ...Object.keys(DEP).filter((d) => d !== ME.dep)] : [ME.dep];
-  const res = await Promise.all(deps.map((d) => api('/api/resumo?dep=' + d)));
-  app.innerHTML = deps.map((d, i) => `${adm ? `<h3 class="sec">${esc(DEP[d].nome)}</h3>` : ''}${botoesDe(d, res[i])}`).join('') +
+  const [res, lcts] = await Promise.all([Promise.all(deps.map((d) => api('/api/resumo?dep=' + d))), Promise.all(deps.map((d) => (multiSecao(d) ? cts(d) : null)))]);
+  app.innerHTML = deps.map((d, i) => `${adm ? `<h3 class="sec">${esc(DEP[d].nome)}</h3>` : ''}${botoesDe(d, res[i], lcts[i])}`).join('') +
     `<div class="menu2"><button class="tile peq" data-go='{"v":"info"}'>Informações</button>${adm ? `<button class="tile peq" data-go='{"v":"admin"}'>Admin</button>` : ''}</div>
-    <div class="rodape">${pedidoInstalar && !instalado() ? '<button class="btn" id="m-inst">Instalar no celular</button>' : ''}<button class="btn ghost" id="m-tema">${temaEfetivo() === 'dark' ? 'Modo claro' : 'Modo escuro'}</button><button class="btn ghost sair" id="m-sair">Sair / trocar de usuário</button></div>`;
+    <div class="rodape"><button class="btn ghost" id="m-tema">${temaEfetivo() === 'dark' ? 'Modo claro' : 'Modo escuro'}</button><button class="btn ghost sair" id="m-sair">Sair / trocar de usuário</button></div>`;
   $('m-tema').onclick = () => { aplicaTema(temaEfetivo() === 'dark' ? 'light' : 'dark'); vMenu(); };
-  if ($('m-inst')) $('m-inst').onclick = async () => { pedidoInstalar.prompt(); await pedidoInstalar.userChoice.catch(() => {}); pedidoInstalar = null; vMenu(); };
   app.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => {
     const v = JSON.parse(b.dataset.go), dep = b.dataset.dep;
     if (dep && multiSecao(dep)) {
@@ -255,7 +256,7 @@ async function vMenu() {
     }
     if (v.v === 'cf') cfD = null; go(v);
   }));
-  deps.filter(multiSecao).forEach((d) => $('m-sec-' + d).addEventListener('change', () => salvaSecao(d, val('m-sec-' + d))));
+  deps.filter(multiSecao).forEach((d) => $('m-sec-' + d).addEventListener('change', () => { salvaSecao(d, val('m-sec-' + d)); const y = scrollY; vMenu().then(() => scrollTo(0, y)); }));
   $('m-sair').onclick = sair;
 }
 const foraDoDep = (nome) => {
@@ -267,15 +268,19 @@ const aviso = (D) => (D !== ME.dep ? `<div class="warn">Lançando para <b>${esc(
 // ---------- Central de Fluidos (3 etapas) ----------
 async function vCF() {
   const D = depDaTela(null);
-  const pr = await precos(D);
-  if (!cfD) cfD = { step: 1, secao: secaoTela(D), data: CFG.hoje, turno: ME.turno, ph: '', concentracao: '', produto: '', descricao: '', consumo: '', observacoes: '' };
-  titulo('Central de Fluidos', subtitulo(D, cfD.secao));
+  const [pr, gs] = await Promise.all([precos(D), grupos(D)]);
+  if (!cfD) cfD = { step: 1, secao: secaoTela(D), grupo: '', data: CFG.hoje, turno: ME.turno, ph: '', concentracao: '', produto: '', descricao: '', consumo: '', observacoes: '' };
+  const tqs = tanquesDe(gs, cfD.secao);
+  if (cfD.grupo && !tqs.includes(cfD.grupo)) cfD.grupo = '';
+  if (tqs.length === 1) cfD.grupo = tqs[0];
+  const sub = () => subtitulo(D, cfD.secao) + (cfD.grupo ? ' · ' + cfD.grupo : '');
+  titulo('Central de Fluidos', sub());
   const s = cfD.step;
   const passos = `<ol class="passos">${['Data e turno', 'Parâmetros', 'Consumo'].map((t, i) => `<li class="${i + 1 < s ? 'feito' : i + 1 === s ? 'on' : ''}"><span>${i + 1 < s ? '✓' : i + 1}</span>${t}</li>`).join('')}</ol>`;
   let body, regras;
   if (s === 1) {
-    body = `${campoSecao('c-sec', D, cfD.secao)}${field('c-data', 'Data', tData('c-data', cfD.data))}${field('c-tur', 'Turno', seg('c-tur', TURNOS, cfD.turno))}`;
-    regras = [...(multiSecao(D) ? [['c-sec', R.req('A usinagem')]] : []), ['c-data', R.data], ['c-tur', R.req('O turno')]];
+    body = `${campoSecao('c-sec', D, cfD.secao)}${tqs.length ? field('c-tq', 'Tanque', seg('c-tq', tqs, cfD.grupo)) : ''}${field('c-data', 'Data', tData('c-data', cfD.data))}${field('c-tur', 'Turno', seg('c-tur', TURNOS, cfD.turno))}`;
+    regras = [...(multiSecao(D) ? [['c-sec', R.req('A usinagem')]] : []), ...(tqs.length ? [['c-tq', R.req('O tanque')]] : []), ['c-data', R.data], ['c-tur', R.req('O turno')]];
   } else if (s === 2) {
     body = `<div class="grid2">${field('c-ph', 'pH', tNum('c-ph', cfD.ph), 1, CF_PH.join(' a '))}${field('c-conc', 'Concentração', tNum('c-conc', cfD.concentracao, '%'), 1, CF_CONC.join(' a ') + '%')}</div>`;
     regras = [['c-ph', R.faixa('O pH', CF_PH)], ['c-conc', R.faixa('A concentração', CF_CONC)]];
@@ -292,14 +297,15 @@ async function vCF() {
   }
   app.innerHTML = passos + aviso(D) + `<div class="card pad">${body}</div>
     <div class="acoes">${s > 1 ? '<button class="btn ghost" id="prev">Voltar</button>' : `<button class="btn ghost" id="toH">Histórico</button>`}<button class="btn" id="nx">${s < 3 ? 'Continuar' : 'Enviar registro'}</button></div>`;
-  if ($('c-sec')) $('c-sec').addEventListener('change', () => { cfD.secao = val('c-sec'); salvaSecao(D, cfD.secao); titulo('Central de Fluidos', subtitulo(D, cfD.secao)); });
-  const pega = () => { for (const [k, id] of [['secao', 'c-sec'], ['data', 'c-data'], ['turno', 'c-tur'], ['ph', 'c-ph'], ['concentracao', 'c-conc'], ['produto', 'c-prod'], ['descricao', 'c-desc'], ['consumo', 'c-cons'], ['observacoes', 'c-obs']]) if ($(id)) cfD[k] = $(id).value; };
+  const pega = () => { for (const [k, id] of [['secao', 'c-sec'], ['grupo', 'c-tq'], ['data', 'c-data'], ['turno', 'c-tur'], ['ph', 'c-ph'], ['concentracao', 'c-conc'], ['produto', 'c-prod'], ['descricao', 'c-desc'], ['consumo', 'c-cons'], ['observacoes', 'c-obs']]) if ($(id)) cfD[k] = $(id).value; };
   const custo = () => {
     if (!$('c-cost')) return;
     const p = pr[val('c-desc')], c = num(val('c-cons'));
     $('c-cost').textContent = p > 0 && isFinite(c) ? brl(p * c) : '—';
     $('c-unit').textContent = !val('c-desc') ? '' : p > 0 ? brl(p) + ' por unidade' : 'Produto sem preço cadastrado';
   };
+  if ($('c-sec')) $('c-sec').addEventListener('change', () => { pega(); cfD.grupo = ''; salvaSecao(D, cfD.secao); vCF(); });
+  if ($('c-tq')) $('c-tq').addEventListener('change', () => { cfD.grupo = val('c-tq'); titulo('Central de Fluidos', sub()); });
   live(regras, 'nx', custo);
   if (s === 3) { $('c-prod').addEventListener('change', () => { pega(); cfD.descricao = ''; vCF(); }); $('c-obs').oninput = pega; }
   if ($('toH')) $('toH').onclick = () => { pega(); go({ v: 'hist', id: 'cf', dep: D, sec: multiSecao(D) ? cfD.secao : '' }); };
@@ -309,9 +315,9 @@ async function vCF() {
     if (s < 3) { cfD.step++; vCF(); window.scrollTo(0, 0); return; }
     ocupado('nx', 'Enviando…', async () => {
       await api('/api/cf', { method: 'POST', body: { ...cfD, departamento: D, responsavel: ME.nome } });
-      const sc = cfD.secao;
+      const sc = cfD.secao, tq = cfD.grupo;
       cfD = null;
-      go({ v: 'ok', k: 'cf', msg: 'Central de Fluidos' + (multiSecao(D) ? ' · ' + SECOES[sc] : ''), novo: { v: 'cf', dep: D, secao: sc }, hist: { v: 'hist', id: 'cf', dep: D, sec: multiSecao(D) ? sc : '' } });
+      go({ v: 'ok', k: 'cf', msg: 'Central de Fluidos' + (multiSecao(D) ? ' · ' + SECOES[sc] : '') + (tq ? ' · ' + tq : ''), novo: { v: 'cf', dep: D, secao: sc }, hist: { v: 'hist', id: 'cf', dep: D, sec: multiSecao(D) ? sc : '' } });
     });
   };
 }
@@ -403,17 +409,17 @@ async function vHist() {
   titulo('Histórico · ' + (isCF ? 'Central de Fluidos' : o.nome), subtitulo(D, view.sec));
   if (app.dataset.h !== view.id + D || !$('hq')) {
     app.dataset.h = view.id + D;
-    app.innerHTML = `<div class="filt">${field('hq', 'Buscar', `<input id="hq" autocomplete="off" placeholder="${isCF ? 'Produto, observação ou nome' : 'CT ou nome'}" value="${esc(view.q || '')}">`, 0)}${field('hp', 'Período', seg('hp', PERIODOS, view.per ?? '30'), 0)}</div>
+    app.innerHTML = `<div class="filt">${field('hq', 'Buscar', `<input id="hq" autocomplete="off" placeholder="${isCF ? 'Produto, tanque, observação ou nome' : 'CT ou nome'}" value="${esc(view.q || '')}">`, 0)}${field('hp', 'Período', seg('hp', PERIODOS, view.per ?? '30'), 0)}</div>
       ${ms ? field('hs', 'Usinagem', seg('hs', [['', 'Todas'], ...DEP[D].secoes.map((x) => [x, SECOES[x]])], view.sec || ''), 0) : ''}
       <div id="hres"><div class="load">Carregando…</div></div>
-      <div class="acoes"><button class="btn ghost" id="ex">Exportar Excel</button><button class="btn" id="nv">Novo registro</button></div>
-      <p class="tag">Toque em um registro para editar ou excluir. Mostra até 200 registros; a exportação traz todos do período.</p>`;
+      <div class="acoes">${isAdmin() ? '<button class="btn ghost" id="ex">Exportar Excel</button>' : ''}<button class="btn" id="nv">Novo registro</button></div>
+      <p class="tag">${isAdmin() ? 'Toque em um registro para editar ou excluir. Mostra até 200 registros; a exportação traz todos do período.' : 'Toque em um registro para ver. Você só pode alterar ou excluir os que você lançou. Mostra até 200 registros.'}</p>`;
     let t;
     $('hq').oninput = () => { clearTimeout(t); t = setTimeout(() => { view.q = val('hq').trim(); lista(); }, 300); };
     $('hp').onchange = () => { view.per = val('hp'); lista(); };
     if ($('hs')) $('hs').onchange = () => { view.sec = val('hs'); titulo('Histórico · ' + (isCF ? 'Central de Fluidos' : o.nome), subtitulo(D, view.sec)); lista(); };
     $('nv').onclick = () => { if (isCF) cfD = null; const sc = view.sec || undefined; go(isCF ? { v: 'cf', dep: D, secao: sc } : { v: 'oil', id: o.id, dep: D, secao: sc }); };
-    $('ex').onclick = () => baixar(`/api/exportar/${isCF ? 'cf' : 'mi'}.csv?` + histQuery(), `${isCF ? 'central-de-fluidos' : 'oleo-' + o.id}-${D}-${CFG.hoje}.csv`);
+    if ($('ex')) $('ex').onclick = () => baixar(`/api/exportar/${isCF ? 'cf' : 'mi'}.csv?` + histQuery(), `${isCF ? 'central-de-fluidos' : 'oleo-' + o.id}-${D}-${CFG.hoje}.csv`);
   }
   await lista();
   async function lista() {
@@ -425,20 +431,33 @@ async function vHist() {
     const sum = `<div class="kpis"><div><small>Registros</small><b>${t.n.toLocaleString('pt-BR')}</b></div>${isCF ? '' : `<div><small>Reposição</small><b>${fmt(t.litros, 0)} L</b></div>`}<div><small>Custo</small><b>${brl(t.custo)}</b></div></div>`;
     if (!d.registros.length) { box.innerHTML = sum + '<div class="empty">Nenhum registro neste período.</div>'; return; }
     const nS = (r) => SECOES[r.secao] || '—';
-    const cab0 = isCF ? ['Data', 'Turno', 'pH', 'Conc.', 'Produto', 'Consumo', 'Custo', 'Responsável', 'Obs.'] : ['Data', 'CT', ...(o.conc ? ['Conc.'] : []), ...(o.ph ? ['pH'] : []), 'Reposição', 'Turno', 'Custo', 'Responsável'];
+    const temTq = isCF && d.registros.some((r) => r.grupo);
+    const cab0 = isCF ? ['Data', ...(temTq ? ['Tanque'] : []), 'Turno', 'pH', 'Conc.', 'Produto', 'Consumo', 'Custo', 'Responsável', 'Obs.'] : ['Data', 'CT', ...(o.conc ? ['Conc.'] : []), ...(o.ph ? ['pH'] : []), 'Reposição', 'Turno', 'Custo', 'Responsável'];
     const cab = ms ? [cab0[0], 'Usinagem', ...cab0.slice(1)] : cab0;
     const lin0 = (r) => isCF
-      ? [br(r.data), r.turno || '—', fmt(r.ph, 1), fmt(r.concentracao, 1) + '%', r.descricao, fmt(r.consumo, 0) + ' ' + (PROD[r.produto]?.un || ''), r.preco > 0 ? brl(r.consumo * r.preco) : '—', r.responsavel, r.observacoes]
+      ? [br(r.data), ...(temTq ? [r.grupo || '—'] : []), r.turno || '—', fmt(r.ph, 1), fmt(r.concentracao, 1) + '%', r.descricao, fmt(r.consumo, 0) + ' ' + (PROD[r.produto]?.un || ''), r.preco > 0 ? brl(r.consumo * r.preco) : '—', r.responsavel, r.observacoes]
       : [br(r.data), r.ct, ...(o.conc ? [r.concentracao != null ? fmt(r.concentracao, 1) + '%' : '—'] : []), ...(o.ph ? [r.ph != null ? fmt(r.ph, 1) : '—'] : []), fmt(r.reposicao, 0) + ' L', r.turno || '—', r.preco > 0 ? brl(r.reposicao * r.preco) : '—', r.responsavel];
     const lin = (r) => { const l = lin0(r); return ms ? [l[0], nS(r), ...l.slice(1)] : l; };
     const tab = `<div class="card tabela"><table><thead><tr>${cab.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${d.registros.map((r) => `<tr data-id="${r.id}" tabindex="0">${lin(r).map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
     const itens = `<div class="card lista regs">${d.registros.map((r) => isCF
-      ? `<button class="item" data-id="${r.id}"><div class="h"><span>${br(r.data)}${r.turno ? ' · ' + esc(r.turno) : ''}</span><span>${esc(r.descricao)} ${fmt(r.consumo, 0)}</span></div><div class="v">${ms ? `<span><b>${esc(nS(r))}</b></span>` : ''}<span>pH <b>${fmt(r.ph, 1)}</b></span><span>Conc. <b>${fmt(r.concentracao, 1)}%</b></span><span>${esc(r.responsavel)}</span>${r.observacoes ? `<span>“${esc(r.observacoes)}”</span>` : ''}</div></button>`
+      ? `<button class="item" data-id="${r.id}"><div class="h"><span>${br(r.data)}${r.turno ? ' · ' + esc(r.turno) : ''}</span><span>${esc(r.descricao)} ${fmt(r.consumo, 0)}</span></div><div class="v">${ms ? `<span><b>${esc(nS(r))}</b></span>` : ''}${r.grupo ? `<span>Tanque <b>${esc(r.grupo)}</b></span>` : ''}<span>pH <b>${fmt(r.ph, 1)}</b></span><span>Conc. <b>${fmt(r.concentracao, 1)}%</b></span><span>${esc(r.responsavel)}</span>${r.observacoes ? `<span>“${esc(r.observacoes)}”</span>` : ''}</div></button>`
       : `<button class="item" data-id="${r.id}"><div class="h"><span>${br(r.data)} · CT ${esc(r.ct)}</span><span>${fmt(r.reposicao, 0)} L</span></div><div class="v">${ms ? `<span><b>${esc(nS(r))}</b></span>` : ''}${r.concentracao != null ? `<span>Conc. <b>${fmt(r.concentracao, 1)}%</b></span>` : ''}${r.ph != null ? `<span>pH <b>${fmt(r.ph, 1)}</b></span>` : ''}<span>${esc(r.turno || 'sem turno')}</span><span>${esc(r.responsavel)}</span></div></button>`).join('')}</div>`;
     box.innerHTML = sum + tab + itens;
-    const abre = (id) => { const r = d.registros.find((x) => x.id === +id); isCF ? editaCF(r, lista) : editaOleo(o, r, lista); };
+    const abre = (id) => { const r = d.registros.find((x) => x.id === +id); !podeMexer(r) ? verRegistro(r, o) : isCF ? editaCF(r, lista) : editaOleo(o, r, lista); };
     box.querySelectorAll('[data-id]').forEach((b) => { b.onclick = () => abre(b.dataset.id); if (b.tagName === 'TR') b.onkeydown = (e) => { if (e.key === 'Enter') abre(b.dataset.id); }; });
   }
+}
+// só quem lançou ou um admin altera e exclui
+const podeMexer = (r) => isAdmin() || (r.usuario_id != null && r.usuario_id === ME.id);
+function verRegistro(r, o) {
+  const it = (k, v) => (v == null || v === '' ? '' : `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`);
+  const sc = SECOES[r.secao] && multiSecao(r.departamento) ? SECOES[r.secao] : '';
+  const campos = o
+    ? it('Data', br(r.data)) + it('Usinagem', sc) + it('CT', r.ct) + it('Concentração', r.concentracao != null ? fmt(r.concentracao, 1) + '%' : '') + it('pH', r.ph != null ? fmt(r.ph, 1) : '') + it('Reposição', fmt(r.reposicao, 0) + ' L') + it('Turno', r.turno) + it('Custo', r.preco > 0 ? brl(r.reposicao * r.preco) : '')
+    : it('Data', br(r.data)) + it('Usinagem', sc) + it('Tanque', r.grupo) + it('Turno', r.turno) + it('pH', fmt(r.ph, 1)) + it('Concentração', fmt(r.concentracao, 1) + '%') + it('Produto', r.descricao) + it('Consumo', fmt(r.consumo, 0) + ' ' + (PROD[r.produto]?.un || '')) + it('Custo', r.preco > 0 ? brl(r.consumo * r.preco) : '') + it('Observações', r.observacoes);
+  folha('Registro', `<dl class="dados" style="margin-top:0">${it('Lançado por', r.responsavel)}${campos}</dl>
+    <p class="hint">Só quem fez este registro${r.responsavel ? ` (${esc(r.responsavel)})` : ''} ou o admin pode alterar ou excluir.</p>
+    <div class="row"><button class="btn ghost" data-close>Fechar</button></div>`);
 }
 const rodapeEdicao = `<div class="msg" id="sh-msg"></div><div class="row"><button class="btn" id="sv">Salvar</button></div><div class="row mt"><button class="btn ghost" id="dl" style="color:var(--red)">Excluir registro</button></div>`;
 function confirmaExclusao(rotulo, rota, recarrega) {
@@ -467,15 +486,21 @@ async function editaOleo(o, r, recarrega) {
     $('dl').onclick = () => confirmaExclusao(`${br(r.data)} · CT ${esc(r.ct)} · ${fmt(r.reposicao, 0)} L`, '/api/mi/' + r.id, recarrega);
   });
 }
-function editaCF(r, recarrega) {
+async function editaCF(r, recarrega) {
   const dk = r.departamento;
+  const gs = await grupos(dk).catch(() => []);
+  const tqs = (sc) => { const l = tanquesDe(gs, sc); return sc === r.secao && r.grupo && !l.includes(r.grupo) ? [...l, r.grupo] : l; };
+  const campoTq = (sc, v) => { const l = tqs(sc); return l.length ? field('e-tq', 'Tanque', seg('e-tq', l, v || (l.length === 1 ? l[0] : ''))) : ''; };
   const descs = (p) => (p ? PROD[p][dk].concat(p === r.produto && !PROD[p][dk].includes(r.descricao) ? [r.descricao] : []) : []);
   folha('Editar registro da Central', `<p class="hint" style="margin-top:0">Lançado por ${esc(r.responsavel)}${r.alterado_em ? ' · já editado' : ''}</p>
-    ${campoSecao('e-sec', dk, r.secao)}<div class="grid2">${field('e-data', 'Data', tData('e-data', r.data))}${field('e-tur', 'Turno', sel('e-tur', TURNOS, r.turno))}${field('e-ph', 'pH', tNum('e-ph', r.ph), 1, CF_PH.join(' a '))}${field('e-conc', 'Concentração', tNum('e-conc', r.concentracao, '%'), 1, CF_CONC.join(' a ') + '%')}</div>
+    ${campoSecao('e-sec', dk, r.secao)}<div id="e-tq-box">${campoTq(r.secao, r.grupo)}</div><div class="grid2">${field('e-data', 'Data', tData('e-data', r.data))}${field('e-tur', 'Turno', sel('e-tur', TURNOS, r.turno))}${field('e-ph', 'pH', tNum('e-ph', r.ph), 1, CF_PH.join(' a '))}${field('e-conc', 'Concentração', tNum('e-conc', r.concentracao, '%'), 1, CF_CONC.join(' a ') + '%')}</div>
     ${field('e-prod', 'Produto', seg('e-prod', Object.keys(PROD).map((p) => [p, p.replace(/ \(.*\)$/, '')]), r.produto))}<div id="e-desc-box">${field('e-desc', 'Qual?', seg('e-desc', descs(r.produto), r.descricao))}</div>
     ${field('e-cons', 'Consumo', tNum('e-cons', r.consumo, PROD[r.produto]?.un || ''))}${field('e-obs', 'Observações', `<textarea id="e-obs" maxlength="1000">${esc(r.observacoes)}</textarea>`, 0)}` + rodapeEdicao, () => {
-    const regras = [...(multiSecao(dk) ? [['e-sec', R.req('A usinagem')]] : []), ['e-data', R.data], ['e-tur', R.req('O turno')], ['e-ph', R.faixa('O pH', CF_PH)], ['e-conc', R.faixa('A concentração', CF_CONC)], ['e-prod', R.req('O produto')], ['e-desc', R.req('A descrição')], ['e-cons', R.pos('O consumo')]];
+    const regras = [...(multiSecao(dk) ? [['e-sec', R.req('A usinagem')]] : []), ['e-tq', R.req('O tanque')], ['e-data', R.data], ['e-tur', R.req('O turno')], ['e-ph', R.faixa('O pH', CF_PH)], ['e-conc', R.faixa('A concentração', CF_CONC)], ['e-prod', R.req('O produto')], ['e-desc', R.req('A descrição')], ['e-cons', R.pos('O consumo')]];
     const run = live(regras, 'sv');
+    const ligaTq = () => { if ($('e-tq')) $('e-tq').addEventListener('change', run); };
+    ligaTq();
+    if ($('e-sec')) $('e-sec').addEventListener('change', () => { $('e-tq-box').innerHTML = campoTq(val('e-sec'), ''); ligaTq(); run(); });
     $('e-prod').addEventListener('change', () => {
       const ds = descs(val('e-prod'));
       $('e-desc-box').innerHTML = field('e-desc', 'Qual?', seg('e-desc', ds, ds.length === 1 ? ds[0] : ''));
@@ -483,7 +508,7 @@ function editaCF(r, recarrega) {
       run();
     });
     $('sv').onclick = () => salvaFolha(async () => {
-      await api('/api/cf/' + r.id, { method: 'PUT', body: { secao: val('e-sec') || undefined, data: val('e-data'), turno: val('e-tur'), ph: val('e-ph'), concentracao: val('e-conc'), produto: val('e-prod'), descricao: val('e-desc'), consumo: val('e-cons'), observacoes: val('e-obs') } });
+      await api('/api/cf/' + r.id, { method: 'PUT', body: { secao: val('e-sec') || undefined, grupo: val('e-tq'), data: val('e-data'), turno: val('e-tur'), ph: val('e-ph'), concentracao: val('e-conc'), produto: val('e-prod'), descricao: val('e-desc'), consumo: val('e-cons'), observacoes: val('e-obs') } });
       layer.innerHTML = ''; recarrega(); toast('Registro atualizado');
     });
     $('dl').onclick = () => confirmaExclusao(`${br(r.data)} · ${esc(r.descricao)} · ${fmt(r.consumo, 0)}`, '/api/cf/' + r.id, recarrega);
@@ -494,13 +519,15 @@ function editaCF(r, recarrega) {
 async function vAdmin() {
   if (!isAdmin()) { titulo('Admin'); app.innerHTML = '<div class="empty">Só o admin tem acesso a esta área.</div>'; return; }
   const tab = view.tab || 'us', dep = view.dep || ME.dep;
-  titulo('Admin', tab === 'us' || tab === 'hi' ? 'Cadastros' : DEP[dep].nome);
-  app.innerHTML = `<div class="tabs">${[['us', 'Usuários'], ['ct', 'Centros de trabalho'], ['pr', 'Preços da Central'], ['mq', 'Máquinas'], ['hi', 'Importar histórico']].map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-    ${tab === 'us' || tab === 'hi' ? '' : field('a-dep', 'Departamento', seg('a-dep', Object.entries(DEP).map(([k, d]) => [k, d.nome]), dep), 0)}<div id="adm"><div class="load">Carregando…</div></div>`;
+  const semDep = tab === 'us' || tab === 'hi' || tab === 'gr';
+  titulo('Admin', semDep ? 'Cadastros' : DEP[dep].nome);
+  app.innerHTML = `<div class="tabs">${[['us', 'Usuários'], ['gr', 'Grupos'], ['ct', 'Centros de trabalho'], ['pr', 'Preços da Central'], ['mq', 'Máquinas'], ['hi', 'Importar histórico']].map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    ${semDep ? '' : field('a-dep', 'Departamento', seg('a-dep', Object.entries(DEP).map(([k, d]) => [k, d.nome]), dep), 0)}<div id="adm"><div class="load">Carregando…</div></div>`;
   app.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => { view.tab = b.dataset.t; vAdmin(); }));
   if ($('a-dep')) $('a-dep').onchange = () => { view.dep = val('a-dep') || ME.dep; vAdmin(); };
   const box = $('adm');
   if (tab === 'us') return admUsuarios(box);
+  if (tab === 'gr') return admGrupos(box);
   if (tab === 'ct') return admCTs(box, dep);
   if (tab === 'pr') return admPrecos(box, dep);
   if (tab === 'hi') return admHistorico(box);
@@ -547,6 +574,39 @@ async function admUsuarios(box) {
   });
   $('u-novo').onclick = () => abre(null);
   box.querySelectorAll('[data-id]').forEach((b) => (b.onclick = () => abre(lista.find((x) => x.id === +b.dataset.id))));
+}
+async function admGrupos(box) {
+  const lista = await api('/api/admin/grupos');
+  const secoes = Object.values(DEP).flatMap((d) => d.secoes);
+  const ultima = store.get('cd-gr-secao');
+  box.innerHTML = `<p class="hint" style="font-size:14px;margin-top:14px">Grupos são os tanques da Central de Fluidos. Quando a usinagem tem grupos, quem lança óleo, filtro e os outros produtos escolhe o tanque. Com um grupo só, ele entra sozinho.</p>
+    <h3>Novo grupo</h3>${field('g-nome', 'Nome', '<input id="g-nome" maxlength="60" autocomplete="off" placeholder="ex.: Ecocool">')}
+    ${field('g-sec', 'Usinagem', seg('g-sec', secoes.map((x) => [x, SECOES[x]]), secoes.includes(ultima) ? ultima : ''))}
+    <button class="btn" id="g-add" style="width:100%">Criar grupo</button>
+    ${secoes.map((sc) => { const l = lista.filter((g) => g.secao === sc); return `<h3>${esc(SECOES[sc])}</h3>${l.length ? `<div class="regs-lista">${l.map((g) => `<button class="item" data-id="${g.id}"><div class="h"><span>${esc(g.nome)}${g.ativo ? '' : ' <span class="badge">desativado</span>'}</span><span class="hint">${g.registros} registro(s)</span></div></button>`).join('')}</div>` : '<div class="empty">Nenhum grupo. Os registros desta usinagem não pedem tanque.</div>'}`; }).join('')}`;
+  const recarrega = () => { for (const k of Object.keys(DEP)) delete cache['gr' + k]; admGrupos(box); };
+  const dup = (nome, sc, id) => lista.some((g) => g.id !== id && g.secao === sc && g.nome.toLowerCase() === nome.trim().toLowerCase());
+  live([['g-nome', (v) => (!v.trim() ? 'Informe o nome.' : dup(v, val('g-sec')) ? 'Já existe um grupo com esse nome nessa usinagem.' : '')], ['g-sec', R.req('A usinagem')]], 'g-add');
+  $('g-add').onclick = () => ocupado('g-add', 'Criando…', async () => {
+    store.set('cd-gr-secao', val('g-sec'));
+    await api('/api/admin/grupos', { method: 'POST', body: { nome: val('g-nome').trim(), secao: val('g-sec') } });
+    recarrega(); toast('Grupo criado');
+  });
+  box.querySelectorAll('[data-id]').forEach((b) => (b.onclick = () => {
+    const g = lista.find((x) => x.id === +b.dataset.id);
+    folha('Editar grupo', `${field('ge-nome', 'Nome', `<input id="ge-nome" maxlength="60" value="${esc(g.nome)}">`)}
+      ${field('ge-sec', 'Usinagem', seg('ge-sec', secoes.map((x) => [x, SECOES[x]]), g.secao))}
+      <p class="hint" style="margin-top:-6px">${g.registros} registro(s) neste tanque. Renomeando, eles passam a mostrar o nome novo.</p>
+      <div class="msg" id="sh-msg"></div><div class="row"><button class="btn" id="sv">Salvar</button></div>
+      <div class="row mt"><button class="btn ghost" id="ge-at" style="color:${g.ativo ? 'var(--red)' : 'var(--blueD)'}">${g.ativo ? 'Desativar (some dos novos registros)' : 'Reativar'}</button></div>
+      ${g.registros ? '' : '<div class="row mt"><button class="btn ghost" id="ge-del" style="color:var(--red)">Excluir grupo</button></div>'}`, () => {
+      live([['ge-nome', (v) => (!v.trim() ? 'Informe o nome.' : dup(v, val('ge-sec'), g.id) ? 'Já existe um grupo com esse nome nessa usinagem.' : '')], ['ge-sec', R.req('A usinagem')]], 'sv');
+      const salva = (ativo) => api('/api/admin/grupos/' + g.id, { method: 'PUT', body: { nome: val('ge-nome').trim(), secao: val('ge-sec'), ativo } });
+      $('sv').onclick = () => salvaFolha(async () => { await salva(!!g.ativo); layer.innerHTML = ''; recarrega(); toast('Grupo atualizado'); });
+      $('ge-at').onclick = () => ocupado('ge-at', 'Salvando…', async () => { await salva(!g.ativo); layer.innerHTML = ''; recarrega(); toast(g.ativo ? 'Grupo desativado' : 'Grupo reativado'); });
+      if ($('ge-del')) $('ge-del').onclick = () => ocupado('ge-del', 'Excluindo…', async () => { await api('/api/admin/grupos/' + g.id, { method: 'DELETE' }); layer.innerHTML = ''; recarrega(); toast('Grupo excluído'); });
+    });
+  }));
 }
 async function admCTs(box, dep) {
   const lista = await cts(dep, true);

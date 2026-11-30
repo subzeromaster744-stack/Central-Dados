@@ -118,6 +118,21 @@ async function validaMI(env, b, atual) {
 }
 
 // ---------- central de fluidos ----------
+const SECOES_TODAS = Object.values(DEPARTAMENTOS).flatMap((d) => d.secoes);
+const gruposAtivos = async (env, secao) =>
+  (await env.DB.prepare('SELECT nome FROM grupos WHERE secao = ? AND ativo = 1 ORDER BY nome COLLATE NOCASE').bind(secao).all()).results.map((g) => g.nome);
+// tanque do registro: obrigatório quando a seção tem grupos; com um só, entra sozinho
+async function grupoCF(env, secao, v, atual) {
+  const gs = await gruposAtivos(env, secao);
+  const g = texto(v, 60);
+  const manter = atual && atual.secao === secao && atual.grupo && g === atual.grupo; // grupo antigo ou desativado
+  if (manter) return g;
+  if (!gs.length) return null;
+  const achou = gs.find((x) => x.toLowerCase() === g.toLowerCase());
+  if (achou) return achou;
+  if (gs.length === 1 && !g) return gs[0];
+  falha(400, g ? `O tanque "${g}" não existe em ${SECOES[secao]}.` : `Escolha o tanque (${gs.join(' ou ')}).`);
+}
 async function validaCF(env, b, atual) {
   const dep = exigeDep(b.departamento ?? atual?.departamento);
   const produto = texto(b.produto, 40);
@@ -130,6 +145,7 @@ async function validaCF(env, b, atual) {
     produto, descricao, consumo: naoNegativo('O consumo', b.consumo),
     observacoes: texto(b.observacoes, 1000),
   };
+  v.grupo = await grupoCF(env, v.secao, b.grupo === undefined ? atual?.grupo : b.grupo, atual);
   const mesma = atual && atual.descricao === descricao && atual.preco > 0;
   if (mesma) v.preco = atual.preco;
   else {
@@ -256,7 +272,7 @@ async function feed(env, url, qual) {
       responsavel: x.responsavel, periodo: x.turno, departamento: DEP_SP[x.departamento] || x.departamento, secao: SECOES[x.secao] || '',
     } : {
       id_app: x.id, id_unico: `central-dados-cf-${x.id}`, data: x.data, data_br: br(x.data), hora: horaBR(x.criado_em), periodo: periodoCF(x.turno),
-      ph: x.ph, concentracao: x.concentracao, departamento: DEP_SP[x.departamento] || x.departamento, secao: SECOES[x.secao] || '',
+      ph: x.ph, concentracao: x.concentracao, departamento: DEP_SP[x.departamento] || x.departamento, secao: SECOES[x.secao] || '', tanque: x.grupo,
       observacoes: x.observacoes, produto: x.produto, desc_produto: x.descricao, consumo: x.consumo, custo: x.preco,
       custo_total: custo(x.consumo), filtro: 1, responsavel: x.responsavel,
     };
@@ -348,6 +364,13 @@ async function api(req, env, url) {
     return json(r.results);
   }
 
+  if (m === 'GET' && p === '/api/grupos') {
+    const dep = podeDep(u, url.searchParams.get('dep'));
+    const s = DEPARTAMENTOS[dep].secoes;
+    const r = await env.DB.prepare(`SELECT id, nome, secao FROM grupos WHERE ativo = 1 AND secao IN (${s.map(() => '?').join(',')}) ORDER BY nome COLLATE NOCASE`).bind(...s).all();
+    return json(r.results);
+  }
+
   if (m === 'GET' && p === '/api/precos') {
     const dep = podeDep(u, url.searchParams.get('dep'));
     const r = await env.DB.prepare('SELECT descricao, preco FROM precos_cf WHERE departamento = ?').bind(dep).all();
@@ -380,8 +403,8 @@ async function api(req, env, url) {
       const b = await corpo(req);
       podeDep(u, b.departamento);
       const v = await validaMI(env, b);
-      const r = await env.DB.prepare(`INSERT INTO registros_mi (tipo, departamento, secao, data, ct, concentracao, ph, reposicao, preco, turno, responsavel, criado_em)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(v.tipo, v.departamento, v.secao, v.data, v.ct, v.concentracao, v.ph, v.reposicao, v.preco, v.turno, u.nome, agora()).first();
+      const r = await env.DB.prepare(`INSERT INTO registros_mi (tipo, departamento, secao, data, ct, concentracao, ph, reposicao, preco, turno, responsavel, usuario_id, criado_em)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(v.tipo, v.departamento, v.secao, v.data, v.ct, v.concentracao, v.ph, v.reposicao, v.preco, v.turno, u.nome, u.id, agora()).first();
       return json(r, 201);
     }
     const id = +seg[1];
@@ -389,6 +412,7 @@ async function api(req, env, url) {
     const atual = await env.DB.prepare('SELECT * FROM registros_mi WHERE id = ?').bind(id).first();
     if (!atual) falha(404, 'Registro não encontrado.');
     podeDep(u, atual.departamento);
+    if (!u.admin && atual.usuario_id !== u.id) falha(403, `Só quem fez o registro (${atual.responsavel || 'outra pessoa'}) ou o admin pode alterar ou excluir.`);
     if (m === 'PUT' && seg.length === 2) {
       if (atual.excluido_em) falha(409, 'Esse registro foi excluído.');
       const v = await validaMI(env, { ...(await corpo(req)), tipo: atual.tipo, departamento: atual.departamento }, atual);
@@ -409,7 +433,7 @@ async function api(req, env, url) {
   // ---- central de fluidos ----
   if (seg[0] === 'cf') {
     if (m === 'GET' && seg.length === 1) {
-      const f = filtros(url, ['descricao', 'produto', 'observacoes', 'responsavel'], u);
+      const f = filtros(url, ['descricao', 'produto', 'observacoes', 'responsavel', 'grupo'], u);
       const w = f.where.join(' AND ');
       const lim = Math.min(+url.searchParams.get('limite') || 200, 1000);
       const [rows, tot] = await Promise.all([
@@ -422,8 +446,8 @@ async function api(req, env, url) {
       const b = await corpo(req);
       podeDep(u, b.departamento);
       const v = await validaCF(env, b);
-      const r = await env.DB.prepare(`INSERT INTO registros_cf (departamento, secao, data, turno, ph, concentracao, produto, descricao, consumo, preco, observacoes, responsavel, criado_em)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(v.departamento, v.secao, v.data, v.turno, v.ph, v.concentracao, v.produto, v.descricao, v.consumo, v.preco, v.observacoes, u.nome, agora()).first();
+      const r = await env.DB.prepare(`INSERT INTO registros_cf (departamento, secao, grupo, data, turno, ph, concentracao, produto, descricao, consumo, preco, observacoes, responsavel, usuario_id, criado_em)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(v.departamento, v.secao, v.grupo, v.data, v.turno, v.ph, v.concentracao, v.produto, v.descricao, v.consumo, v.preco, v.observacoes, u.nome, u.id, agora()).first();
       return json(r, 201);
     }
     const id = +seg[1];
@@ -431,11 +455,12 @@ async function api(req, env, url) {
     const atual = await env.DB.prepare('SELECT * FROM registros_cf WHERE id = ?').bind(id).first();
     if (!atual) falha(404, 'Registro não encontrado.');
     podeDep(u, atual.departamento);
+    if (!u.admin && atual.usuario_id !== u.id) falha(403, `Só quem fez o registro (${atual.responsavel || 'outra pessoa'}) ou o admin pode alterar ou excluir.`);
     if (m === 'PUT' && seg.length === 2) {
       if (atual.excluido_em) falha(409, 'Esse registro foi excluído.');
       const v = await validaCF(env, { ...(await corpo(req)), departamento: atual.departamento }, atual);
-      const r = await env.DB.prepare(`UPDATE registros_cf SET secao=?, data=?, turno=?, ph=?, concentracao=?, produto=?, descricao=?, consumo=?, preco=?, observacoes=?, alterado_em=? WHERE id=? RETURNING *`)
-        .bind(v.secao, v.data, v.turno, v.ph, v.concentracao, v.produto, v.descricao, v.consumo, v.preco, v.observacoes, agora(), id).first();
+      const r = await env.DB.prepare(`UPDATE registros_cf SET secao=?, grupo=?, data=?, turno=?, ph=?, concentracao=?, produto=?, descricao=?, consumo=?, preco=?, observacoes=?, alterado_em=? WHERE id=? RETURNING *`)
+        .bind(v.secao, v.grupo, v.data, v.turno, v.ph, v.concentracao, v.produto, v.descricao, v.consumo, v.preco, v.observacoes, agora(), id).first();
       return json(r);
     }
     if (m === 'DELETE' && seg.length === 2) {
@@ -450,6 +475,7 @@ async function api(req, env, url) {
 
   // ---- exportação para Excel ----
   if (m === 'GET' && p === '/api/exportar/mi.csv') {
+    if (!u.admin) falha(403, 'Só o admin pode exportar.');
     const f = filtros(url, ['ct', 'responsavel'], u);
     const tipo = url.searchParams.get('tipo');
     if (tipo) { if (!oleoPorId(tipo)) falha(400, 'Tipo de óleo inválido.'); f.where.push('tipo = ?'); f.args.push(tipo); }
@@ -459,11 +485,12 @@ async function api(req, env, url) {
       r.results.map((x) => [x.id, x.data, oleoPorId(x.tipo)?.nome || x.tipo, x.ct, x.concentracao, x.ph, x.reposicao, x.preco, +(x.reposicao * x.preco).toFixed(2), x.turno, x.responsavel, DEPARTAMENTOS[x.departamento]?.nome, SECOES[x.secao] || '', x.criado_em]));
   }
   if (m === 'GET' && p === '/api/exportar/cf.csv') {
-    const f = filtros(url, ['descricao', 'produto', 'observacoes', 'responsavel'], u);
+    if (!u.admin) falha(403, 'Só o admin pode exportar.');
+    const f = filtros(url, ['descricao', 'produto', 'observacoes', 'responsavel', 'grupo'], u);
     const r = await env.DB.prepare(`SELECT * FROM registros_cf WHERE ${f.where.join(' AND ')} ORDER BY data, id`).bind(...f.args).all();
     return csv(`central-de-fluidos-${f.dep}.csv`,
-      ['ID', 'Data', 'Turno', 'pH', 'Concentração (%)', 'Produto', 'Descrição', 'Consumo', 'Preço (R$)', 'Custo (R$)', 'Observações', 'Responsável', 'Departamento', 'Seção', 'Criado em'],
-      r.results.map((x) => [x.id, x.data, x.turno, x.ph, x.concentracao, x.produto, x.descricao, x.consumo, x.preco, +(x.consumo * x.preco).toFixed(2), x.observacoes, x.responsavel, DEPARTAMENTOS[x.departamento]?.nome, SECOES[x.secao] || '', x.criado_em]));
+      ['ID', 'Data', 'Turno', 'pH', 'Concentração (%)', 'Produto', 'Descrição', 'Consumo', 'Preço (R$)', 'Custo (R$)', 'Observações', 'Responsável', 'Departamento', 'Seção', 'Tanque', 'Criado em'],
+      r.results.map((x) => [x.id, x.data, x.turno, x.ph, x.concentracao, x.produto, x.descricao, x.consumo, x.preco, +(x.consumo * x.preco).toFixed(2), x.observacoes, x.responsavel, DEPARTAMENTOS[x.departamento]?.nome, SECOES[x.secao] || '', x.grupo || '', x.criado_em]));
   }
 
   falha(404, 'Rota não encontrada.');
@@ -507,6 +534,42 @@ async function admin(req, env, seg, m, eu) {
         env.DB.prepare('UPDATE usuarios SET senha = ?, trocar_senha = 1, alterado_em = ? WHERE id = ?').bind(await hashSenha(senhaNova(senha)), agora(), id),
         env.DB.prepare('DELETE FROM sessoes WHERE usuario_id = ?').bind(id),
       ]);
+      return json({ ok: true });
+    }
+  }
+
+  // ---- grupos (tanques da Central de Fluidos) ----
+  if (seg[0] === 'grupos') {
+    const dados = async (b, id) => {
+      const nome = texto(b.nome, 60); if (!nome) falha(400, 'Informe o nome do grupo.');
+      const secao = texto(b.secao, 40); if (!SECOES_TODAS.includes(secao)) falha(400, 'Escolha a usinagem do grupo.');
+      const dup = await env.DB.prepare('SELECT id FROM grupos WHERE secao = ? AND nome = ? COLLATE NOCASE AND id <> ?').bind(secao, nome, id || 0).first();
+      if (dup) falha(409, `Já existe o grupo "${nome}" em ${SECOES[secao]}.`);
+      return { nome, secao, ativo: b.ativo === false ? 0 : 1 };
+    };
+    if (m === 'GET' && seg.length === 1) {
+      const r = await env.DB.prepare(`SELECT g.*, (SELECT COUNT(*) FROM registros_cf c WHERE c.secao = g.secao AND c.grupo = g.nome AND c.excluido_em IS NULL) AS registros
+        FROM grupos g ORDER BY g.secao, g.ativo DESC, g.nome COLLATE NOCASE`).all();
+      return json(r.results);
+    }
+    if (m === 'POST' && seg.length === 1) {
+      const v = await dados(await corpo(req));
+      const r = await env.DB.prepare('INSERT INTO grupos (nome, secao, ativo, criado_em) VALUES (?,?,1,?) RETURNING *').bind(v.nome, v.secao, agora()).first();
+      return json(r, 201);
+    }
+    const id = +seg[1];
+    const g = Number.isInteger(id) && (await env.DB.prepare('SELECT * FROM grupos WHERE id = ?').bind(id).first());
+    if (!g) falha(404, 'Grupo não encontrado.');
+    if (m === 'PUT' && seg.length === 2) {
+      const v = await dados(await corpo(req), id);
+      const ops = [env.DB.prepare('UPDATE grupos SET nome = ?, secao = ?, ativo = ? WHERE id = ?').bind(v.nome, v.secao, v.ativo, id)];
+      // renomeou na mesma usinagem: os registros acompanham o nome novo
+      if (v.secao === g.secao && v.nome !== g.nome) ops.push(env.DB.prepare('UPDATE registros_cf SET grupo = ? WHERE secao = ? AND grupo = ?').bind(v.nome, g.secao, g.nome));
+      await env.DB.batch(ops);
+      return json({ ...g, ...v });
+    }
+    if (m === 'DELETE' && seg.length === 2) {
+      await env.DB.prepare('DELETE FROM grupos WHERE id = ?').bind(id).run();
       return json({ ok: true });
     }
   }

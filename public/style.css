@@ -224,3 +224,15 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom))}
 .rodape{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:26px}
 .rodape .btn{flex:0 1 220px;min-height:44px;font-size:15px;margin:0}
 .rodape .btn.sair{margin:0}
+
+/* topo: voltar + início à esquerda, título no meio, perfil à direita, alinhado com o conteúdo */
+.top{padding-left:max(4vw,16px,env(safe-area-inset-left));padding-right:max(4vw,16px,env(safe-area-inset-right))}
+.top .in{grid-template-columns:minmax(0,1fr) minmax(0,auto) minmax(0,1fr)}
+.top .esq{grid-column:1;display:flex;gap:8px;align-items:center;min-width:0}
+.top h1{grid-column:2;min-width:0;overflow-wrap:anywhere}
+.top .me{grid-column:3;justify-self:end;max-width:100%;min-width:0}
+.me .mt{min-width:0}
+.inicio{display:flex;align-items:center;gap:6px;height:44px;padding:0 12px;border-radius:12px;border:1px solid #ffffff55;background:#ffffff22;color:#fff;font-weight:700;font-size:15px;flex:none}
+.inicio svg{width:22px;height:22px;flex:none}
+.inicio[hidden],.back[hidden]{display:none!important}
+@media(max-width:600px){.top .in{grid-template-columns:auto minmax(0,1fr) auto}.inicio{flex-direction:column;justify-content:center;gap:0;width:48px;padding:0;font-size:10px}.inicio svg{width:20px;height:20px}}

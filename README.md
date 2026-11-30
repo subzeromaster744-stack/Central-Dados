@@ -8,6 +8,9 @@ Ele roda na Cloudflare (Worker com arquivos estáticos) e guarda os dados no ban
 
 - **Usuários com senha:** o admin cria cada pessoa com usuário, senha provisória, departamento e turno (Admin › Usuários). No primeiro acesso a pessoa cria a própria senha; depois pode trocar em "Minha conta". Se esquecer, o admin redefine. Cada um vê só as telas do seu departamento; o admin vê todos, separados.
 - **Fundidos I e II:** quem é de Fundidos escolhe no menu se está em Fundidos I ou II (fica salvo no aparelho e dá para trocar no próprio formulário). Os CTs mostrados são só os daquela usinagem, e o registro guarda a seção; o histórico filtra por Todas, I ou II.
+- **Grupos (tanques) da Central de Fluidos:** o admin cria em Admin › Grupos e escolhe a usinagem (ex.: dois tanques na Fundidos II). Quem lança na Central escolhe o tanque; com um grupo só, ele entra sozinho.
+- **Óleos da Fundidos:** no menu aparecem só os óleos que têm CT cadastrado na usinagem escolhida (I ou II).
+- **Quem pode mexer:** cada registro guarda quem lançou. Só essa pessoa ou um admin altera ou exclui; os outros só veem. Exportar e importar ficam só para o admin.
 - **App no celular (PWA):** pode ser instalado na tela inicial (Android: menu do Chrome › Instalar app; iPhone: Safari › Compartilhar › Adicionar à Tela de Início). Abre em tela cheia e as telas carregam mesmo sem internet; os envios precisam de conexão.
 - **Tema:** claro, escuro ou automático (Minha conta), e um atalho no fim do menu.
 - **SharePoint:** cada registro novo sai num feed RSS (`/api/feed/mi` e `/api/feed/cf`, protegido pelo Secret `FEED_KEY`) que um fluxo do Power Automate lê para criar o item nas listas. Passo a passo em [docs/power-automate.md](docs/power-automate.md).
