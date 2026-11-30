@@ -72,34 +72,19 @@ Esquema (máquinas individuais):
       "type": "string"
     },
     "concentracao": {
-      "type": [
-        "number",
-        "null"
-      ]
+      "type": "number"
     },
     "reposicao_oleo": {
-      "type": [
-        "number",
-        "null"
-      ]
+      "type": "number"
     },
     "ph": {
-      "type": [
-        "number",
-        "null"
-      ]
+      "type": "number"
     },
     "custo_produto": {
-      "type": [
-        "number",
-        "null"
-      ]
+      "type": "number"
     },
     "custo_total": {
-      "type": [
-        "number",
-        "null"
-      ]
+      "type": "number"
     },
     "mql": {
       "type": "string"
@@ -173,16 +158,10 @@ Esquema (Central de Fluidos):
       "type": "string"
     },
     "ph": {
-      "type": [
-        "number",
-        "null"
-      ]
+      "type": "number"
     },
     "concentracao": {
-      "type": [
-        "number",
-        "null"
-      ]
+      "type": "number"
     },
     "departamento": {
       "type": "string"
@@ -200,28 +179,16 @@ Esquema (Central de Fluidos):
       "type": "string"
     },
     "consumo": {
-      "type": [
-        "number",
-        "null"
-      ]
+      "type": "number"
     },
     "custo": {
-      "type": [
-        "number",
-        "null"
-      ]
+      "type": "number"
     },
     "custo_total": {
-      "type": [
-        "number",
-        "null"
-      ]
+      "type": "number"
     },
     "filtro": {
-      "type": [
-        "number",
-        "null"
-      ]
+      "type": "number"
     },
     "responsavel": {
       "type": "string"
@@ -241,6 +208,7 @@ Os textos seguem o formato das listas antigas: Departamento `BR-SC-JGS-WEL-10-M1
 ## Se der erro
 
 - **Analisar JSON falhou**: confira se o *Conteúdo* é o **Resumo do feed** (e não o título).
+- **Campo de número não aparece no raio** (só aparece `id_app`): o esquema colado é antigo; use o desta página (números como `"number"`). Campos sem valor, como o pH do MQL, não vêm no JSON e ficam vazios na lista.
 - **Erro na coluna de data**: use `data_br` se a coluna Data da lista for de texto.
 - **Coluna de escolha** (Período, Departamento, tipo): o valor precisa existir entre as opções da coluna.
 - **Responsável como Pessoa**: o app não tem o e-mail das pessoas; troque a coluna para texto ou use

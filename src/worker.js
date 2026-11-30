@@ -260,6 +260,8 @@ async function feed(env, url, qual) {
       observacoes: x.observacoes, produto: x.produto, desc_produto: x.descricao, consumo: x.consumo, custo: x.preco,
       custo_total: custo(x.consumo), filtro: 1, responsavel: x.responsavel,
     };
+    // campos sem valor (ex.: pH no MQL) ficam de fora, para o esquema do Power Automate usar "number" simples
+    for (const k of Object.keys(dados)) if (dados[k] === null || dados[k] === undefined) delete dados[k];
     const titulo = qual === 'mi' ? `${dados.tipo} · CT ${x.ct} · ${x.data}` : `Central de Fluidos · ${x.descricao} · ${x.data}`;
     return `<item><title>${xml(titulo)}</title><link>${xml(url.origin + '/')}</link><guid isPermaLink="false">central-dados-${qual}-${x.id}</guid><pubDate>${new Date(x.criado_em).toUTCString()}</pubDate><description><![CDATA[${JSON.stringify(dados).replace(/]]>/g, ']]]]><![CDATA[>')}]]></description></item>`;
   });
