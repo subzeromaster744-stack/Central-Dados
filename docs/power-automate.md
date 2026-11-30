@@ -35,7 +35,7 @@ SharePoint): não precisa de licença premium nem de app registrado pela TI.
 
 | Coluna da lista | Campo do JSON |
 |---|---|
-| Data | `data` (coluna de data) ou `data_br` (coluna de texto) |
+| Data | `data_iso` (coluna de data) ou `data_br` (coluna de texto) |
 | CT | `ct` |
 | Concentração | `concentracao` |
 | Reposição_Óleo | `reposicao_oleo` |
@@ -46,7 +46,7 @@ SharePoint): não precisa de licença premium nem de app registrado pela TI.
 | Responsável | `responsavel` |
 | Período | `periodo` |
 | Departamento | `departamento` |
-| Hora | `hora` |
+| Hora | `hora_iso` (coluna de data e hora) ou `hora` (coluna de texto) |
 
 5. **Salvar**. Faça um registro no app e espere até 30 minutos; acompanhe em **Histórico de execuções**.
 
@@ -63,6 +63,12 @@ Esquema (máquinas individuais):
       "type": "string"
     },
     "data_br": {
+      "type": "string"
+    },
+    "data_iso": {
+      "type": "string"
+    },
+    "hora_iso": {
       "type": "string"
     },
     "hora": {
@@ -118,7 +124,7 @@ Mais fácil: no fluxo pronto, **Salvar como** e troque:
 
 | Coluna da lista | Campo do JSON |
 |---|---|
-| Data | `data` ou `data_br` |
+| Data | `data_iso` (coluna de data) ou `data_br` (coluna de texto) |
 | Período | `periodo` |
 | pH | `ph` |
 | Concentração(%) | `concentracao` |
@@ -131,7 +137,7 @@ Mais fácil: no fluxo pronto, **Salvar como** e troque:
 | Filtro | `filtro` |
 | Responsável | `responsavel` |
 | ID_Unico | `id_unico` |
-| Hora | `hora` |
+| Hora | `hora_iso` (coluna de data e hora) ou `hora` (coluna de texto) |
 
 Esquema (Central de Fluidos):
 
@@ -149,6 +155,12 @@ Esquema (Central de Fluidos):
       "type": "string"
     },
     "data_br": {
+      "type": "string"
+    },
+    "data_iso": {
+      "type": "string"
+    },
+    "hora_iso": {
       "type": "string"
     },
     "hora": {
@@ -209,7 +221,7 @@ Os textos seguem o formato das listas antigas: Departamento `BR-SC-JGS-WEL-10-M1
 
 - **Analisar JSON falhou**: confira se o *Conteúdo* é o **Resumo do feed** (e não o título).
 - **Campo de número não aparece no raio** (só aparece `id_app`): o esquema colado é antigo; use o desta página (números como `"number"`). Campos sem valor, como o pH do MQL, não vêm no JSON e ficam vazios na lista.
-- **Erro na coluna de data**: use `data_br` se a coluna Data da lista for de texto.
+- **Erro "is required to be of type 'String/date-time'"**: a coluna é de data/hora; use `data_iso` / `hora_iso`. Se a coluna for de texto, use `data_br` / `hora`.
 - **Coluna de escolha** (Período, Departamento, tipo): o valor precisa existir entre as opções da coluna.
 - **Responsável como Pessoa**: o app não tem o e-mail das pessoas; troque a coluna para texto ou use
   outra coluna de texto para o nome.

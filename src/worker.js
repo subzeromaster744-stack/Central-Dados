@@ -260,6 +260,9 @@ async function feed(env, url, qual) {
       observacoes: x.observacoes, produto: x.produto, desc_produto: x.descricao, consumo: x.consumo, custo: x.preco,
       custo_total: custo(x.consumo), filtro: 1, responsavel: x.responsavel,
     };
+    // colunas de data/hora do SharePoint: formato ISO. Data ao meio-dia UTC (9h em Brasília) para não virar o dia anterior
+    dados.data_iso = x.data + 'T12:00:00Z';
+    dados.hora_iso = new Date(x.criado_em).toISOString();
     // campos sem valor (ex.: pH no MQL) ficam de fora, para o esquema do Power Automate usar "number" simples
     for (const k of Object.keys(dados)) if (dados[k] === null || dados[k] === undefined) delete dados[k];
     const titulo = qual === 'mi' ? `${dados.tipo} · CT ${x.ct} · ${x.data}` : `Central de Fluidos · ${x.descricao} · ${x.data}`;
