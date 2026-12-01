@@ -236,3 +236,97 @@ main{padding-bottom:calc(40px + env(safe-area-inset-bottom))}
 .inicio svg{width:22px;height:22px;flex:none}
 .inicio[hidden],.back[hidden]{display:none!important}
 @media(max-width:600px){.top .in{grid-template-columns:auto minmax(0,1fr) auto}.inicio{flex-direction:column;justify-content:center;gap:0;width:48px;padding:0;font-size:10px}.inicio svg{width:20px;height:20px}}
+
+/* ===== acabamento: cores, profundidade e movimento =====
+   Azul do app antigo como cor principal; fundo levemente acinzentado para os cartões
+   brancos aparecerem; tudo responde ao toque com transições curtas. */
+:root{
+  --blue:light-dark(#3860b2,#4a73c9);--blueH:light-dark(#2f529b,#5a82d6);--blueTop:light-dark(#3860b2,#1c2f5c);
+  --bg:light-dark(#f3f5f9,#0d1117);--card:light-dark(#fff,#161b24);--soft:light-dark(#eef2f8,#1d2430);--line:light-dark(#dfe4ec,#29313f);
+  --ink:light-dark(#151b26,#e6eaf1);--mut:light-dark(#5b6576,#9aa4b5);--blueD:light-dark(#2f529b,#9db8f0);
+  --ring:light-dark(#3860b244,#7fa2ee55);--sombra:light-dark(0 1px 2px #1a2b4d0f,0 1px 2px #0006);--sombra2:light-dark(0 8px 24px #1a2b4d1f,0 10px 30px #000a);
+  --ease:cubic-bezier(.2,.75,.25,1);
+}
+body{-webkit-tap-highlight-color:transparent}
+/* topo */
+.top{background:linear-gradient(180deg,color-mix(in srgb,var(--blueTop) 88%,#fff 12%),var(--blueTop));box-shadow:0 2px 10px #12234a2e}
+.back,.inicio,.me{transition:background-color .15s,transform .12s}
+.back:hover,.inicio:hover,.me:hover{background:#ffffff38}
+.back:active,.inicio:active,.me:active{transform:scale(.95)}
+/* barra de carregamento sob o topo (só aparece se demorar) */
+.top::after{content:'';position:absolute;left:0;right:0;bottom:0;height:3px;background:linear-gradient(90deg,transparent,#fff,transparent);background-size:40% 100%;background-repeat:no-repeat;opacity:0;transition:opacity .2s}
+body.carregando .top::after{opacity:.9;animation:barra 1s linear infinite}
+@keyframes barra{from{background-position:-40% 0}to{background-position:140% 0}}
+/* troca de tela */
+#app{transition:opacity .18s .08s}
+#app.saindo{opacity:.55;pointer-events:none}
+#app.entra{animation:entra .28s var(--ease)}
+#app.entra[data-dir=volta]{animation-name:entraVolta}
+@keyframes entra{from{opacity:0;transform:translateX(16px)}to{opacity:1;transform:none}}
+@keyframes entraVolta{from{opacity:0;transform:translateX(-16px)}to{opacity:1;transform:none}}
+/* botões do menu */
+.tile{border-radius:10px;background:linear-gradient(180deg,color-mix(in srgb,var(--blue) 92%,#fff 8%),var(--blue));box-shadow:0 1px 2px #1a2b4d26,0 4px 12px color-mix(in srgb,var(--blue) 22%,transparent);transition:transform .15s var(--ease),box-shadow .15s,filter .15s}
+.tile:hover{background:linear-gradient(180deg,color-mix(in srgb,var(--blue) 92%,#fff 8%),var(--blue));filter:brightness(1.07);transform:translateY(-1px);box-shadow:0 2px 4px #1a2b4d26,0 8px 18px color-mix(in srgb,var(--blue) 28%,transparent)}
+.tile:active{transform:scale(.98);filter:brightness(.97)}
+.tile span{font-weight:500;opacity:.9}
+.tile.pop{animation:pop .25s var(--ease)}
+@keyframes pop{from{opacity:.4;transform:scale(.97)}}
+.tiles .tile{animation:sobeTile .32s var(--ease) both}
+.tiles .tile:nth-child(2){animation-delay:.03s}.tiles .tile:nth-child(3){animation-delay:.06s}.tiles .tile:nth-child(4){animation-delay:.09s}.tiles .tile:nth-child(5){animation-delay:.12s}.tiles .tile:nth-child(n+6){animation-delay:.15s}
+@keyframes sobeTile{from{opacity:0;transform:translateY(6px)}}
+h3.sec{display:flex;align-items:center;gap:10px;letter-spacing:.01em}
+h3.sec::after{content:'';flex:1;height:1px;background:var(--line)}
+/* cartões e blocos */
+.card,.kpis div,.escolha,.passos li,.regs-lista,#adm,.list .item{border-radius:12px;box-shadow:0 0 0 1px var(--line),var(--sombra)}
+.empty{border-radius:12px}
+section.bloco{margin-top:6px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+section.bloco:last-of-type{border-bottom:0}
+.linha{display:flex;gap:8px;align-items:stretch}.linha .un{flex:1}.linha .btn{min-height:50px;flex:none}
+.conv{margin:-8px 0 14px;font-size:14px;font-weight:700;color:var(--blueD);min-height:0}
+.conv:empty{display:none}
+/* campos */
+.f input,.f select,.f textarea{border-radius:10px;transition:border-color .15s,box-shadow .15s,background-color .15s}
+.f input:hover,.f select:hover,.f textarea:hover{border-color:color-mix(in srgb,var(--blue) 35%,var(--line))}
+.f input:focus,.f select:focus,.f textarea:focus{outline:0;border-color:var(--blue);box-shadow:0 0 0 4px var(--ring)}
+.seg button{border-radius:10px;transition:background-color .15s,border-color .15s,color .15s,transform .1s,box-shadow .15s}
+.seg button:active{transform:scale(.97)}
+.seg button.on{box-shadow:0 2px 8px color-mix(in srgb,var(--blue) 30%,transparent)}
+.seg button.on:hover{background:var(--blueH)}
+.f .err{transition:opacity .15s}
+.f.bad input,.f.bad select{box-shadow:0 0 0 3px color-mix(in srgb,var(--red) 18%,transparent)}
+/* botões */
+.btn{border-radius:10px;transition:background-color .15s,box-shadow .15s,transform .1s,filter .15s}
+.btn:not([disabled]):hover{filter:brightness(1.06)}
+.btn:not([disabled]):active{transform:scale(.98)}
+.btn:not(.ghost):not(.dang):not([disabled]){background:linear-gradient(180deg,color-mix(in srgb,var(--blue) 92%,#fff 8%),var(--blue));box-shadow:0 2px 8px color-mix(in srgb,var(--blue) 28%,transparent)}
+.btn.ghost{box-shadow:0 0 0 1px var(--line),var(--sombra)}
+.btn.ghost:not([disabled]):hover{background:var(--soft);filter:none}
+.tabs button{transition:background-color .15s,color .15s,border-color .15s}
+.tabs button:not(.on):hover{background:var(--soft)}
+.passos li{transition:box-shadow .2s,color .2s}
+.passos li span{transition:background-color .2s,color .2s}
+.item{transition:background-color .12s}
+.tabela tbody tr{transition:background-color .12s}
+/* janela (folha) */
+.ov{background:#0b142a8c;backdrop-filter:blur(2px);animation:fade .2s ease}
+.sheet{box-shadow:var(--sombra2);animation:sobe .3s var(--ease)}
+.ov.fecha{animation:fadeOut .19s ease forwards}
+.ov.fecha .sheet{animation:desce .19s ease-in forwards}
+@media(min-width:700px){.sheet{animation-name:zoom}.ov.fecha .sheet{animation-name:zoomOut}}
+@keyframes fade{from{opacity:0}}
+@keyframes fadeOut{to{opacity:0}}
+@keyframes sobe{from{transform:translateY(40px);opacity:.4}}
+@keyframes desce{to{transform:translateY(40px);opacity:0}}
+@keyframes zoom{from{transform:scale(.96);opacity:0}}
+@keyframes zoomOut{to{transform:scale(.97);opacity:0}}
+/* avisos */
+.toast{animation:toastIn .25s var(--ease)}
+@keyframes toastIn{from{opacity:0;transform:translate(-50%,14px)}}
+.toast.novo{animation-name:toastTopo}
+@keyframes toastTopo{from{opacity:0;transform:translate(-50%,-14px)}}
+.ok .mark{animation:marca .45s var(--ease)}
+@keyframes marca{0%{transform:scale(.5);opacity:0}70%{transform:scale(1.06)}100%{transform:none}}
+.load{animation:fade .3s .2s both}
+/* menos movimento quando o celular pede */
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#app.quieto .tile{animation:none}

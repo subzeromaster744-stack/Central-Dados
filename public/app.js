@@ -78,6 +78,14 @@ async function baixar(path, nome) {
 const cts = async (dep, novo) => (!novo && cache['cts' + dep]) || (cache['cts' + dep] = await api('/api/cts?dep=' + dep));
 const precos = async (dep, novo) => (!novo && cache['pr' + dep]) || (cache['pr' + dep] = await api('/api/precos?dep=' + dep));
 const tanques = async (dep, novo) => (!novo && cache['gr' + dep]) || (cache['gr' + dep] = await api('/api/tanques?dep=' + dep));
+const rolosDe = async (dep, novo) => (!novo && cache['ro' + dep]) || (cache['ro' + dep] = await api('/api/rolos?dep=' + dep));
+// filtro: lança rolos; metros = rolos × metros do rolo do tanque (se tiver) ou da usinagem
+const FILTRO = 'Filtro (m)';
+const metrosDoRolo = (gs, ro, secao, tanque) => { const t = gs.find((g) => g.secao === secao && g.nome === tanque); return t?.metros_rolo > 0 ? t.metros_rolo : ro[secao] > 0 ? ro[secao] : null; };
+const fmtN = (x) => (+x).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+const nomeProd = (p) => (p === FILTRO ? 'Filtro' : p.replace(/ \(.*\)$/, ''));
+const consTxt = (r) => (r.produto === FILTRO && r.rolos != null ? `${fmtN(r.rolos)} rolo${r.rolos == 1 ? '' : 's'} · ${fmtN(r.consumo)} m` : fmt(r.consumo, 0) + ' ' + (PROD[r.produto]?.un || ''));
+const semRolo = (sc, tq) => `O admin ainda não informou quantos metros tem o rolo de filtro de ${SECOES[sc] || 'esta usinagem'}${tq ? ' · ' + tq : ''}.`;
 const tanquesDe = (gs, secao) => gs.filter((g) => g.secao === secao).map((g) => g.nome);
 const maquinas = async (dep, novo) => (!novo && cache['mq' + dep]) || (cache['mq' + dep] = await api('/api/maquinas?dep=' + dep));
 // "6,0 - 8,0" → [6, 8]
@@ -115,11 +123,16 @@ function faixaOffline() {
 window.addEventListener('online', faixaOffline); window.addEventListener('offline', faixaOffline);
 
 // ---------- navegação ----------
-function go(v, empilha = true) { if (empilha) pilha.push(view); view = v; app.dataset.h = ''; render(); window.scrollTo(0, 0); }
-back.onclick = () => { layer.innerHTML = ''; view = pilha.pop() || { v: 'menu' }; app.dataset.h = ''; render(); };
-const home = () => { pilha = []; go({ v: 'menu' }, false); };
+// troca de tela: a anterior fica levemente apagada enquanto carrega; a nova entra deslizando
+let renderSeq = 0, rolarTopo = false, direcao = 'vai';
+const semAnimacao = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function entra(dir = 'vai') { if (semAnimacao()) return; app.dataset.dir = dir; app.classList.remove('entra'); void app.offsetWidth; app.classList.add('entra'); }
+app.addEventListener('animationend', (e) => { if (e.target === app) app.classList.remove('entra'); });
+function go(v, empilha = true, dir = 'vai') { if (empilha) pilha.push(view); view = v; app.dataset.h = ''; rolarTopo = true; direcao = dir; render(); }
+back.onclick = () => { fechaFolha(); view = pilha.pop() || { v: 'menu' }; app.dataset.h = ''; rolarTopo = true; direcao = 'volta'; render(); };
+const home = () => { pilha = []; go({ v: 'menu' }, false, 'volta'); };
 meBtn.onclick = () => go({ v: 'conta' });
-inicioBtn.onclick = () => { layer.innerHTML = ''; home(); };
+inicioBtn.onclick = () => { fechaFolha(); home(); };
 function titulo(t, sub) { ttl.innerHTML = esc(t) + (sub ? '<small>' + esc(sub) + '</small>' : ''); }
 async function render() {
   document.body.classList.toggle('largo', view.v === 'info' || view.v === 'hist');
@@ -130,7 +143,15 @@ async function render() {
   meBtn.hidden = view.v === 'conta';
   meBtn.innerHTML = `<span class="av">${esc(ME.nome.trim()[0] || '?').toUpperCase()}</span><span class="mt">${esc(ME.nome.split(' ')[0])}${isAdmin() ? ' · admin' : ''}</span>`;
   const v = { menu: vMenu, conta: vConta, cf: vCF, oil: vOil, ok: vOk, hist: vHist, admin: vAdmin, info: vInfo }[view.v] || vMenu;
+  const seq = ++renderSeq;
+  app.classList.remove('quieto'); app.classList.add('saindo');
+  const lento = setTimeout(() => seq === renderSeq && document.body.classList.add('carregando'), 150);
   try { await v(); } catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div><div class="row mt"><button class="btn ghost" id="tenta">Tentar de novo</button></div>`; $('tenta').onclick = render; }
+  clearTimeout(lento);
+  if (seq !== renderSeq) return; // já trocou de tela de novo
+  document.body.classList.remove('carregando'); app.classList.remove('saindo');
+  if (rolarTopo) { rolarTopo = false; window.scrollTo(0, 0); entra(direcao); }
+  direcao = 'vai';
 }
 
 // ---------- campos e validação ----------
@@ -194,7 +215,7 @@ function statusFaixa(id, faixa, txt, un = '') {
 // ---------- login e conta ----------
 function vLogin(msg) {
   titulo('Qualidade do óleo', 'Entrar');
-  back.hidden = true; inicioBtn.hidden = true; meBtn.hidden = true; layer.innerHTML = '';
+  back.hidden = true; inicioBtn.hidden = true; meBtn.hidden = true; fechaFolha();
   app.innerHTML = `<div class="login card pad"><div class="marca">${gota('cf')}<div><b>Qualidade do óleo</b><span>Usinagem de Eixos e Fundidos</span></div></div>
     ${field('l-user', 'Usuário', '<input id="l-user" autocomplete="username" autocapitalize="none" spellcheck="false">', 0)}
     ${field('l-pass', 'Senha', '<input id="l-pass" type="password" autocomplete="current-password">', 0)}
@@ -259,7 +280,18 @@ async function vMenu() {
   const adm = isAdmin();
   titulo('Menu', adm ? 'Todos os departamentos' : DEP[ME.dep].nome);
   const deps = adm ? [ME.dep, ...Object.keys(DEP).filter((d) => d !== ME.dep)] : [ME.dep];
-  const [res, lcts] = await Promise.all([Promise.all(deps.map((d) => api('/api/resumo?dep=' + d))), Promise.all(deps.map((d) => (multiSecao(d) ? cts(d) : null)))]);
+  const busca = async () => { const [res, lcts] = await Promise.all([Promise.all(deps.map((d) => api('/api/resumo?dep=' + d))), Promise.all(deps.map((d) => (multiSecao(d) ? cts(d) : null)))]); return { res, lcts }; };
+  const chave = 'menu' + ME.id + (adm ? 'a' : '');
+  let dados = cache[chave];
+  if (dados) {
+    busca().then((n) => {
+      cache[chave] = n;
+      if (view.v === 'menu' && !layer.firstChild && JSON.stringify(n) !== JSON.stringify(dados)) { const y = scrollY; app.classList.add('quieto'); pintaMenu(deps, adm, n); scrollTo(0, y); }
+    }).catch(() => {});
+  } else dados = cache[chave] = await busca();
+  pintaMenu(deps, adm, dados);
+}
+function pintaMenu(deps, adm, { res, lcts }) {
   app.innerHTML = deps.map((d, i) => `${adm ? `<h3 class="sec">${esc(DEP[d].nome)}</h3>` : ''}${botoesDe(d, res[i], lcts[i])}`).join('') +
     `<div class="menu2"><button class="tile peq" data-go='{"v":"info"}'>Informações</button>${adm ? `<button class="tile peq" data-go='{"v":"admin"}'>Admin</button>` : ''}</div>
     <div class="rodape"><button class="btn ghost" id="m-tema">${temaEfetivo() === 'dark' ? 'Modo claro' : 'Modo escuro'}</button><button class="btn ghost sair" id="m-sair">Sair / trocar de usuário</button></div>`;
@@ -272,7 +304,7 @@ async function vMenu() {
     }
     if (v.v === 'cf') cfD = null; go(v);
   }));
-  deps.filter(multiSecao).forEach((d) => $('m-sec-' + d).addEventListener('change', () => { salvaSecao(d, val('m-sec-' + d)); const y = scrollY; vMenu().then(() => scrollTo(0, y)); }));
+  deps.filter(multiSecao).forEach((d) => $('m-sec-' + d).addEventListener('change', () => { salvaSecao(d, val('m-sec-' + d)); const y = scrollY; app.classList.remove('quieto'); vMenu().then(() => scrollTo(0, y)); }));
   $('m-sair').onclick = sair;
 }
 const foraDoDep = (nome) => {
@@ -284,7 +316,7 @@ const aviso = (D) => (D !== ME.dep ? `<div class="warn">Lançando para <b>${esc(
 // ---------- Central de Fluidos (3 etapas) ----------
 async function vCF() {
   const D = depDaTela(null);
-  const [pr, gs] = await Promise.all([precos(D), tanques(D)]);
+  const [pr, gs, ro] = await Promise.all([precos(D), tanques(D), rolosDe(D)]);
   if (!cfD) cfD = { step: 1, secao: secaoTela(D), tanque: '', data: CFG.hoje, turno: ME.turno, ph: '', concentracao: '', produto: '', descricao: '', consumo: '', observacoes: '' };
   const tqs = tanquesDe(gs, cfD.secao);
   if (cfD.tanque && !tqs.includes(cfD.tanque)) cfD.tanque = '';
@@ -302,35 +334,37 @@ async function vCF() {
     regras = [['c-ph', R.faixa('O pH', CF_PH)], ['c-conc', R.faixa('A concentração', CF_CONC)]];
   } else {
     const descs = cfD.produto ? PROD[cfD.produto][D] : [];
+    var filtro = cfD.produto === FILTRO, mr = filtro ? metrosDoRolo(gs, ro, cfD.secao, cfD.tanque) : null;
     if (descs.length === 1 && !cfD.descricao) cfD.descricao = descs[0];
     const un = cfD.produto ? PROD[cfD.produto].un : '';
-    body = `${field('c-prod', 'Produto', seg('c-prod', Object.keys(PROD).map((p) => [p, p.replace(/ \(.*\)$/, '')]), cfD.produto))}
+    body = `${field('c-prod', 'Produto', seg('c-prod', Object.keys(PROD).map((p) => [p, nomeProd(p)]), cfD.produto))}
       ${cfD.produto ? field('c-desc', 'Qual?', seg('c-desc', descs, cfD.descricao)) : '<input type="hidden" id="c-desc" value=""><div id="w-c-desc"><div class="err" id="e-c-desc"></div></div>'}
-      ${field('c-cons', 'Consumo', tNum('c-cons', cfD.consumo, un))}
+      ${filtro ? field('c-cons', 'Quantidade de rolos', tNum('c-cons', cfD.consumo, 'rolos'), 1, mr ? `rolo de ${fmtN(mr)} m` : '') + '<p class="conv" id="c-metros"></p>' : field('c-cons', 'Consumo', tNum('c-cons', cfD.consumo, un))}
       <div class="cost"><span>Custo estimado<small id="c-unit"></small></span><b id="c-cost">—</b></div>
       ${field('c-obs', 'Observações', `<textarea id="c-obs" maxlength="1000" placeholder="Opcional">${esc(cfD.observacoes)}</textarea>`, 0)}`;
-    regras = [['c-prod', R.req('O produto')], ['c-desc', R.req('A descrição')], ['c-cons', R.pos('O consumo')]];
+    regras = [['c-prod', R.req('O produto')], ['c-desc', R.req('A descrição')], ['c-cons', filtro ? (v) => (!mr ? semRolo(cfD.secao, cfD.tanque) : R.pos('A quantidade de rolos')(v)) : R.pos('O consumo')]];
   }
   app.innerHTML = passos + aviso(D) + `<div class="card pad">${body}</div>
     <div class="acoes">${s > 1 ? '<button class="btn ghost" id="prev">Voltar</button>' : `<button class="btn ghost" id="toH">Histórico</button>`}<button class="btn" id="nx">${s < 3 ? 'Continuar' : 'Enviar registro'}</button></div>`;
   const pega = () => { for (const [k, id] of [['secao', 'c-sec'], ['tanque', 'c-tq'], ['data', 'c-data'], ['turno', 'c-tur'], ['ph', 'c-ph'], ['concentracao', 'c-conc'], ['produto', 'c-prod'], ['descricao', 'c-desc'], ['consumo', 'c-cons'], ['observacoes', 'c-obs']]) if ($(id)) cfD[k] = $(id).value; };
   const custo = () => {
     if (!$('c-cost')) return;
-    const p = pr[val('c-desc')], c = num(val('c-cons'));
+    const p = pr[val('c-desc')], n = num(val('c-cons')), c = filtro ? n * mr : n;
+    if ($('c-metros')) $('c-metros').textContent = filtro && mr && isFinite(n) && n > 0 ? `= ${fmtN(+c.toFixed(2))} m de filtro` : '';
     $('c-cost').textContent = p > 0 && isFinite(c) ? brl(p * c) : '—';
-    $('c-unit').textContent = !val('c-desc') ? '' : p > 0 ? brl(p) + ' por unidade' : 'Produto sem preço cadastrado';
+    $('c-unit').textContent = !val('c-desc') ? '' : p > 0 ? brl(p) + (filtro ? ' por metro' : ' por unidade') : 'Produto sem preço cadastrado';
   };
   if ($('c-sec')) $('c-sec').addEventListener('change', () => { pega(); cfD.tanque = ''; salvaSecao(D, cfD.secao); vCF(); });
   if ($('c-tq')) $('c-tq').addEventListener('change', () => { cfD.tanque = val('c-tq'); titulo('Central de Fluidos', sub()); });
   live(regras, 'nx', custo);
-  if (s === 3) { $('c-prod').addEventListener('change', () => { pega(); cfD.descricao = ''; vCF(); }); $('c-obs').oninput = pega; }
+  if (s === 3) { $('c-prod').addEventListener('change', () => { pega(); cfD.descricao = ''; cfD.consumo = ''; vCF(); }); $('c-obs').oninput = pega; }
   if ($('toH')) $('toH').onclick = () => { pega(); go({ v: 'hist', id: 'cf', dep: D, sec: multiSecao(D) ? cfD.secao : '' }); };
-  if (s > 1) $('prev').onclick = () => { pega(); cfD.step--; vCF(); };
+  if (s > 1) $('prev').onclick = () => { pega(); cfD.step--; vCF().then(() => { window.scrollTo(0, 0); entra('volta'); }); };
   $('nx').onclick = () => {
     pega();
-    if (s < 3) { cfD.step++; vCF(); window.scrollTo(0, 0); return; }
+    if (s < 3) { cfD.step++; vCF().then(() => { window.scrollTo(0, 0); entra('vai'); }); return; }
     ocupado('nx', 'Enviando…', async () => {
-      await api('/api/cf', { method: 'POST', body: { ...cfD, departamento: D, responsavel: ME.nome } });
+      await api('/api/cf', { method: 'POST', body: { ...cfD, ...(cfD.produto === FILTRO ? { rolos: cfD.consumo, consumo: undefined } : {}), departamento: D, responsavel: ME.nome } });
       const sc = cfD.secao, tq = cfD.tanque;
       cfD = null;
       go({ v: 'ok', k: 'cf', msg: 'Central de Fluidos' + (multiSecao(D) ? ' · ' + SECOES[sc] : '') + (tq ? ' · ' + tq : ''), novo: { v: 'cf', dep: D, secao: sc }, hist: { v: 'hist', id: 'cf', dep: D, sec: multiSecao(D) ? sc : '' } });
@@ -451,12 +485,12 @@ async function vHist() {
     const cab0 = isCF ? ['Data', ...(temTq ? ['Tanque'] : []), 'Turno', 'pH', 'Conc.', 'Produto', 'Consumo', 'Custo', 'Responsável', 'Obs.'] : ['Data', 'CT', ...(o.conc ? ['Conc.'] : []), ...(o.ph ? ['pH'] : []), 'Reposição', 'Turno', 'Custo', 'Responsável'];
     const cab = ms ? [cab0[0], 'Usinagem', ...cab0.slice(1)] : cab0;
     const lin0 = (r) => isCF
-      ? [br(r.data), ...(temTq ? [r.tanque || '—'] : []), r.turno || '—', fmt(r.ph, 1), fmt(r.concentracao, 1) + '%', r.descricao, fmt(r.consumo, 0) + ' ' + (PROD[r.produto]?.un || ''), r.preco > 0 ? brl(r.consumo * r.preco) : '—', r.responsavel, r.observacoes]
+      ? [br(r.data), ...(temTq ? [r.tanque || '—'] : []), r.turno || '—', fmt(r.ph, 1), fmt(r.concentracao, 1) + '%', r.descricao, consTxt(r), r.preco > 0 ? brl(r.consumo * r.preco) : '—', r.responsavel, r.observacoes]
       : [br(r.data), r.ct, ...(o.conc ? [r.concentracao != null ? fmt(r.concentracao, 1) + '%' : '—'] : []), ...(o.ph ? [r.ph != null ? fmt(r.ph, 1) : '—'] : []), fmt(r.reposicao, 0) + ' L', r.turno || '—', r.preco > 0 ? brl(r.reposicao * r.preco) : '—', r.responsavel];
     const lin = (r) => { const l = lin0(r); return ms ? [l[0], nS(r), ...l.slice(1)] : l; };
     const tab = `<div class="card tabela"><table><thead><tr>${cab.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${d.registros.map((r) => `<tr data-id="${r.id}" tabindex="0">${lin(r).map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
     const itens = `<div class="card lista regs">${d.registros.map((r) => isCF
-      ? `<button class="item" data-id="${r.id}"><div class="h"><span>${br(r.data)}${r.turno ? ' · ' + esc(r.turno) : ''}</span><span>${esc(r.descricao)} ${fmt(r.consumo, 0)}</span></div><div class="v">${ms ? `<span><b>${esc(nS(r))}</b></span>` : ''}${r.tanque ? `<span>Tanque <b>${esc(r.tanque)}</b></span>` : ''}<span>pH <b>${fmt(r.ph, 1)}</b></span><span>Conc. <b>${fmt(r.concentracao, 1)}%</b></span><span>${esc(r.responsavel)}</span>${r.observacoes ? `<span>“${esc(r.observacoes)}”</span>` : ''}</div></button>`
+      ? `<button class="item" data-id="${r.id}"><div class="h"><span>${br(r.data)}${r.turno ? ' · ' + esc(r.turno) : ''}</span><span>${esc(r.descricao)} · ${esc(consTxt(r))}</span></div><div class="v">${ms ? `<span><b>${esc(nS(r))}</b></span>` : ''}${r.tanque ? `<span>Tanque <b>${esc(r.tanque)}</b></span>` : ''}<span>pH <b>${fmt(r.ph, 1)}</b></span><span>Conc. <b>${fmt(r.concentracao, 1)}%</b></span><span>${esc(r.responsavel)}</span>${r.observacoes ? `<span>“${esc(r.observacoes)}”</span>` : ''}</div></button>`
       : `<button class="item" data-id="${r.id}"><div class="h"><span>${br(r.data)} · CT ${esc(r.ct)}</span><span>${fmt(r.reposicao, 0)} L</span></div><div class="v">${ms ? `<span><b>${esc(nS(r))}</b></span>` : ''}${r.concentracao != null ? `<span>Conc. <b>${fmt(r.concentracao, 1)}%</b></span>` : ''}${r.ph != null ? `<span>pH <b>${fmt(r.ph, 1)}</b></span>` : ''}<span>${esc(r.turno || 'sem turno')}</span><span>${esc(r.responsavel)}</span></div></button>`).join('')}</div>`;
     box.innerHTML = sum + tab + itens;
     const abre = (id) => { const r = d.registros.find((x) => x.id === +id); !podeMexer(r) ? verRegistro(r, o) : isCF ? editaCF(r, lista) : editaOleo(o, r, lista); };
@@ -470,7 +504,7 @@ function verRegistro(r, o) {
   const sc = SECOES[r.secao] && multiSecao(r.departamento) ? SECOES[r.secao] : '';
   const campos = o
     ? it('Data', br(r.data)) + it('Usinagem', sc) + it('CT', r.ct) + it('Concentração', r.concentracao != null ? fmt(r.concentracao, 1) + '%' : '') + it('pH', r.ph != null ? fmt(r.ph, 1) : '') + it('Reposição', fmt(r.reposicao, 0) + ' L') + it('Turno', r.turno) + it('Custo', r.preco > 0 ? brl(r.reposicao * r.preco) : '')
-    : it('Data', br(r.data)) + it('Usinagem', sc) + it('Tanque', r.tanque) + it('Turno', r.turno) + it('pH', fmt(r.ph, 1)) + it('Concentração', fmt(r.concentracao, 1) + '%') + it('Produto', r.descricao) + it('Consumo', fmt(r.consumo, 0) + ' ' + (PROD[r.produto]?.un || '')) + it('Custo', r.preco > 0 ? brl(r.consumo * r.preco) : '') + it('Observações', r.observacoes);
+    : it('Data', br(r.data)) + it('Usinagem', sc) + it('Tanque', r.tanque) + it('Turno', r.turno) + it('pH', fmt(r.ph, 1)) + it('Concentração', fmt(r.concentracao, 1) + '%') + it('Produto', r.descricao) + it('Consumo', consTxt(r)) + it('Custo', r.preco > 0 ? brl(r.consumo * r.preco) : '') + it('Observações', r.observacoes);
   folha('Registro', `<dl class="dados" style="margin-top:0">${it('Lançado por', r.responsavel)}${campos}</dl>
     <p class="hint">Só quem fez este registro${r.responsavel ? ` (${esc(r.responsavel)})` : ''} ou o admin pode alterar ou excluir.</p>
     <div class="row"><button class="btn ghost" data-close>Fechar</button></div>`);
@@ -479,10 +513,10 @@ const rodapeEdicao = `<div class="msg" id="sh-msg"></div><div class="row"><butto
 function confirmaExclusao(rotulo, rota, recarrega) {
   const sh = layer.querySelector('.sheet');
   sh.innerHTML = `<h2>Excluir este registro?</h2><p>${rotulo}</p><div class="row"><button class="btn ghost" id="no">Cancelar</button><button class="btn dang" id="yes">Excluir</button></div>`;
-  $('no').onclick = () => (layer.innerHTML = '');
+  $('no').onclick = () => (fechaFolha());
   $('yes').onclick = () => ocupado('yes', 'Excluindo…', async () => {
     await api(rota, { method: 'DELETE' });
-    layer.innerHTML = ''; recarrega();
+    fechaFolha(); recarrega();
     toast('Registro excluído', async () => { try { await api(rota + '/restaurar', { method: 'POST' }); recarrega(); toast('Registro restaurado'); } catch (e) { toast(e.message, null, true); } });
   });
 }
@@ -497,23 +531,28 @@ async function editaOleo(o, r, recarrega) {
     live(oilRegras(o), 'sv', oilCusto(lista, r, maqs));
     $('sv').onclick = () => salvaFolha(async () => {
       await api('/api/mi/' + r.id, { method: 'PUT', body: { ...oilLe(o), turno: val('o-tur') } });
-      layer.innerHTML = ''; recarrega(); toast('Registro atualizado');
+      fechaFolha(); recarrega(); toast('Registro atualizado');
     });
     $('dl').onclick = () => confirmaExclusao(`${br(r.data)} · CT ${esc(r.ct)} · ${fmt(r.reposicao, 0)} L`, '/api/mi/' + r.id, recarrega);
   });
 }
 async function editaCF(r, recarrega) {
   const dk = r.departamento;
-  const gs = await tanques(dk).catch(() => []);
+  const [gs, ro] = await Promise.all([tanques(dk).catch(() => []), rolosDe(dk).catch(() => ({}))]);
+  const emRolos = (p) => p === FILTRO && !(p === r.produto && r.rolos == null); // registro antigo de filtro fica em metros
+  const mrDe = (sc, tq) => (r.metros_rolo > 0 && sc === r.secao && (tq || '') === (r.tanque || '') ? r.metros_rolo : metrosDoRolo(gs, ro, sc, tq));
+  const campoCons = (p, v) => (emRolos(p) ? field('e-cons', 'Quantidade de rolos', tNum('e-cons', v, 'rolos')) + '<p class="conv" id="e-metros"></p>' : field('e-cons', 'Consumo', tNum('e-cons', v, PROD[p]?.un || '')));
   const tqs = (sc) => { const l = tanquesDe(gs, sc); return sc === r.secao && r.tanque && !l.includes(r.tanque) ? [...l, r.tanque] : l; };
   const campoTq = (sc, v) => { const l = tqs(sc); return l.length ? field('e-tq', 'Tanque', seg('e-tq', l, v || (l.length === 1 ? l[0] : ''))) : ''; };
   const descs = (p) => (p ? PROD[p][dk].concat(p === r.produto && !PROD[p][dk].includes(r.descricao) ? [r.descricao] : []) : []);
   folha('Editar registro da Central', `<p class="hint" style="margin-top:0">Lançado por ${esc(r.responsavel)}${r.alterado_em ? ' · já editado' : ''}</p>
     ${campoSecao('e-sec', dk, r.secao)}<div id="e-tq-box">${campoTq(r.secao, r.tanque)}</div><div class="grid2">${field('e-data', 'Data', tData('e-data', r.data))}${field('e-tur', 'Turno', sel('e-tur', TURNOS, r.turno))}${field('e-ph', 'pH', tNum('e-ph', r.ph), 1, CF_PH.join(' a '))}${field('e-conc', 'Concentração', tNum('e-conc', r.concentracao, '%'), 1, CF_CONC.join(' a ') + '%')}</div>
-    ${field('e-prod', 'Produto', seg('e-prod', Object.keys(PROD).map((p) => [p, p.replace(/ \(.*\)$/, '')]), r.produto))}<div id="e-desc-box">${field('e-desc', 'Qual?', seg('e-desc', descs(r.produto), r.descricao))}</div>
-    ${field('e-cons', 'Consumo', tNum('e-cons', r.consumo, PROD[r.produto]?.un || ''))}${field('e-obs', 'Observações', `<textarea id="e-obs" maxlength="1000">${esc(r.observacoes)}</textarea>`, 0)}` + rodapeEdicao, () => {
-    const regras = [...(multiSecao(dk) ? [['e-sec', R.req('A usinagem')]] : []), ['e-tq', R.req('O tanque')], ['e-data', R.data], ['e-tur', R.req('O turno')], ['e-ph', R.faixa('O pH', CF_PH)], ['e-conc', R.faixa('A concentração', CF_CONC)], ['e-prod', R.req('O produto')], ['e-desc', R.req('A descrição')], ['e-cons', R.pos('O consumo')]];
-    const run = live(regras, 'sv');
+    ${field('e-prod', 'Produto', seg('e-prod', Object.keys(PROD).map((p) => [p, nomeProd(p)]), r.produto))}<div id="e-desc-box">${field('e-desc', 'Qual?', seg('e-desc', descs(r.produto), r.descricao))}</div>
+    <div id="e-cons-box">${campoCons(r.produto, emRolos(r.produto) ? r.rolos : r.consumo)}</div>${field('e-obs', 'Observações', `<textarea id="e-obs" maxlength="1000">${esc(r.observacoes)}</textarea>`, 0)}` + rodapeEdicao, () => {
+    const regras = [...(multiSecao(dk) ? [['e-sec', R.req('A usinagem')]] : []), ['e-tq', R.req('O tanque')], ['e-data', R.data], ['e-tur', R.req('O turno')], ['e-ph', R.faixa('O pH', CF_PH)], ['e-conc', R.faixa('A concentração', CF_CONC)], ['e-prod', R.req('O produto')], ['e-desc', R.req('A descrição')],
+      ['e-cons', (v) => { if (!emRolos(val('e-prod'))) return R.pos('O consumo')(v); const mr = mrDe(val('e-sec') || r.secao, val('e-tq')); return !mr ? semRolo(val('e-sec') || r.secao, val('e-tq')) : R.pos('A quantidade de rolos')(v); }]];
+    const metros = () => { const el = $('e-metros'); if (!el) return; const mr = mrDe(val('e-sec') || r.secao, val('e-tq')), n = num(val('e-cons')); el.textContent = mr && isFinite(n) && n > 0 ? `= ${fmtN(+(n * mr).toFixed(2))} m de filtro (rolo de ${fmtN(mr)} m)` : ''; };
+    const run = live(regras, 'sv', metros);
     const ligaTq = () => { if ($('e-tq')) $('e-tq').addEventListener('change', run); };
     ligaTq();
     if ($('e-sec')) $('e-sec').addEventListener('change', () => { $('e-tq-box').innerHTML = campoTq(val('e-sec'), ''); ligaTq(); run(); });
@@ -521,13 +560,14 @@ async function editaCF(r, recarrega) {
       const ds = descs(val('e-prod'));
       $('e-desc-box').innerHTML = field('e-desc', 'Qual?', seg('e-desc', ds, ds.length === 1 ? ds[0] : ''));
       $('e-desc').addEventListener('change', run);
+      if (emRolos(val('e-prod')) !== !!$('e-metros')) { $('e-cons-box').innerHTML = campoCons(val('e-prod'), ''); $('e-cons').addEventListener('input', run); }
       run();
     });
     $('sv').onclick = () => salvaFolha(async () => {
-      await api('/api/cf/' + r.id, { method: 'PUT', body: { secao: val('e-sec') || undefined, tanque: val('e-tq'), data: val('e-data'), turno: val('e-tur'), ph: val('e-ph'), concentracao: val('e-conc'), produto: val('e-prod'), descricao: val('e-desc'), consumo: val('e-cons'), observacoes: val('e-obs') } });
-      layer.innerHTML = ''; recarrega(); toast('Registro atualizado');
+      await api('/api/cf/' + r.id, { method: 'PUT', body: { secao: val('e-sec') || undefined, tanque: val('e-tq'), data: val('e-data'), turno: val('e-tur'), ph: val('e-ph'), concentracao: val('e-conc'), produto: val('e-prod'), descricao: val('e-desc'), ...(emRolos(val('e-prod')) ? { rolos: val('e-cons') } : { consumo: val('e-cons') }), observacoes: val('e-obs') } });
+      fechaFolha(); recarrega(); toast('Registro atualizado');
     });
-    $('dl').onclick = () => confirmaExclusao(`${br(r.data)} · ${esc(r.descricao)} · ${fmt(r.consumo, 0)}`, '/api/cf/' + r.id, recarrega);
+    $('dl').onclick = () => confirmaExclusao(`${br(r.data)} · ${esc(r.descricao)} · ${esc(consTxt(r))}`, '/api/cf/' + r.id, recarrega);
   });
 }
 
@@ -537,7 +577,7 @@ async function vAdmin() {
   const tab = view.tab || 'us', dep = view.dep || ME.dep;
   const semDep = tab === 'us' || tab === 'hi' || tab === 'gr' || tab === 'ol';
   titulo('Admin', semDep ? 'Cadastros' : DEP[dep].nome);
-  app.innerHTML = `<div class="tabs">${[['us', 'Usuários'], ['ol', 'Grupos'], ['gr', 'Tanques'], ['ct', 'Centros de trabalho'], ['pr', 'Preços da Central'], ['mq', 'Máquinas'], ['hi', 'Importar histórico']].map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+  app.innerHTML = `<div class="tabs">${[['us', 'Usuários'], ['ol', 'Grupos'], ['gr', 'Tanques e rolos'], ['ct', 'Centros de trabalho'], ['pr', 'Preços da Central'], ['mq', 'Máquinas'], ['hi', 'Importar histórico']].map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${semDep ? '' : field('a-dep', 'Departamento', seg('a-dep', Object.entries(DEP).map(([k, d]) => [k, d.nome]), dep), 0)}<div id="adm"><div class="load">Carregando…</div></div>`;
   app.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => { view.tab = b.dataset.t; vAdmin(); }));
   if ($('a-dep')) $('a-dep').onchange = () => { view.dep = val('a-dep') || ME.dep; vAdmin(); };
@@ -575,17 +615,17 @@ async function admUsuarios(box) {
       if (u) await api('/api/admin/usuarios/' + u.id, { method: 'PUT', body: corpoU({ ativo: u.ativo }) });
       else await api('/api/admin/usuarios', { method: 'POST', body: corpoU({ login: val('u-login').trim(), senha: val('u-senha') }) });
       if (u && u.id === ME.id) { Object.assign(ME, { nome: val('u-nome'), dep: val('u-dep'), turno: val('u-tur') }); limpaCache(); }
-      layer.innerHTML = ''; recarrega(); toast(u ? 'Usuário atualizado' : 'Usuário criado');
+      fechaFolha(); recarrega(); toast(u ? 'Usuário atualizado' : 'Usuário criado');
     });
     if (u) {
       $('u-rs').onclick = () => ocupado('u-rs', 'Redefinindo…', async () => {
         if (val('u-reset').length < 4) throw new Error('A senha precisa ter pelo menos 4 caracteres.');
         await api(`/api/admin/usuarios/${u.id}/senha`, { method: 'POST', body: { senha: val('u-reset') } });
-        layer.innerHTML = ''; recarrega(); toast(`Senha de ${u.nome} redefinida`);
+        fechaFolha(); recarrega(); toast(`Senha de ${u.nome} redefinida`);
       });
       $('u-at').onclick = () => ocupado('u-at', 'Salvando…', async () => {
         await api('/api/admin/usuarios/' + u.id, { method: 'PUT', body: { nome: u.nome, departamento: u.departamento, turno: u.turno, admin: u.admin, ativo: !u.ativo } });
-        layer.innerHTML = ''; recarrega(); toast(u.ativo ? 'Acesso desativado' : 'Acesso reativado');
+        fechaFolha(); recarrega(); toast(u.ativo ? 'Acesso desativado' : 'Acesso reativado');
       });
     }
   });
@@ -619,49 +659,60 @@ async function admOleos(box) {
     $('sv').onclick = () => salvaFolha(async () => {
       if (o) await api('/api/admin/oleos/' + encodeURIComponent(o.id), { method: 'PUT', body: corpoO(o.ativo) });
       else await api('/api/admin/oleos', { method: 'POST', body: corpoO(true) });
-      layer.innerHTML = ''; await recarrega(); toast(o ? 'Grupo atualizado' : 'Grupo criado');
+      fechaFolha(); await recarrega(); toast(o ? 'Grupo atualizado' : 'Grupo criado');
     });
     if (o) {
       $('o-at').onclick = () => ocupado('o-at', 'Salvando…', async () => {
         await api('/api/admin/oleos/' + encodeURIComponent(o.id), { method: 'PUT', body: { nome: o.nome, secoes: o.secoes, conc: o.conc, ph: o.ph, ativo: !o.ativo } });
-        layer.innerHTML = ''; await recarrega(); toast(o.ativo ? 'Grupo desativado' : 'Grupo reativado');
+        fechaFolha(); await recarrega(); toast(o.ativo ? 'Grupo desativado' : 'Grupo reativado');
       });
-      if ($('o-del')) $('o-del').onclick = () => ocupado('o-del', 'Excluindo…', async () => { await api('/api/admin/oleos/' + encodeURIComponent(o.id), { method: 'DELETE' }); layer.innerHTML = ''; await recarrega(); toast('Grupo excluído'); });
+      if ($('o-del')) $('o-del').onclick = () => ocupado('o-del', 'Excluindo…', async () => { await api('/api/admin/oleos/' + encodeURIComponent(o.id), { method: 'DELETE' }); fechaFolha(); await recarrega(); toast('Grupo excluído'); });
     }
   });
   $('o-novo').onclick = () => abre(null);
   box.querySelectorAll('[data-id]').forEach((b) => (b.onclick = () => abre(lista.find((x) => x.id === b.dataset.id))));
 }
 async function admTanques(box) {
-  const lista = await api('/api/admin/tanques');
+  const [lista, ro] = await Promise.all([api('/api/admin/tanques'), api('/api/admin/rolos')]);
   const secoes = Object.values(DEP).flatMap((d) => d.secoes);
   const ultima = store.get('cd-tq-secao');
-  box.innerHTML = `<p class="hint" style="font-size:14px;margin-top:14px">Tanques da Central de Fluidos. Quando a usinagem tem tanques, quem lança na Central (óleo, filtro e os outros produtos) escolhe em qual tanque. Com um tanque só, ele entra sozinho.</p>
+  const rolo = (g) => (g.metros_rolo > 0 ? `rolo de ${fmtN(g.metros_rolo)} m` : ro[g.secao] > 0 ? `rolo de ${fmtN(ro[g.secao])} m (da usinagem)` : 'rolo sem metragem');
+  box.innerHTML = `<p class="hint" style="font-size:14px;margin-top:14px">Tanques da Central de Fluidos. Quando a usinagem tem tanques, quem lança na Central escolhe em qual. Com um tanque só, ele entra sozinho.<br>O filtro é lançado em <b>rolos</b>; o app converte para metros com a metragem do tanque ou, se o tanque não tiver, a da usinagem. Para a lista do SharePoint vai em metros.</p>
+    ${secoes.map((sc) => { const l = lista.filter((g) => g.secao === sc); return `<section class="bloco"><h3>${esc(SECOES[sc])}</h3>
+      <div class="f"><label for="r-${sc}">Metros por rolo de filtro</label><div class="linha">${tNum('r-' + sc, ro[sc] ?? '', 'm')}<button class="btn ghost" id="ro-${sc}" data-ro="${sc}">Salvar</button></div><div class="hint">Vale para os tanques sem metragem própria.</div></div>
+      ${l.length ? `<div class="regs-lista">${l.map((g) => `<button class="item" data-id="${g.id}"><div class="h"><span>${esc(g.nome)}${g.ativo ? '' : ' <span class="badge">desativado</span>'}</span><span class="hint">${g.registros} registro(s)</span></div><div class="v"><span>${esc(rolo(g))}</span></div></button>`).join('')}</div>` : '<div class="empty">Nenhum tanque. Os registros desta usinagem não pedem tanque.</div>'}</section>`; }).join('')}
     <h3>Novo tanque</h3>${field('g-nome', 'Nome', '<input id="g-nome" maxlength="60" autocomplete="off" placeholder="ex.: Ecocool">')}
     ${field('g-sec', 'Usinagem', seg('g-sec', secoes.map((x) => [x, SECOES[x]]), secoes.includes(ultima) ? ultima : ''))}
-    <button class="btn" id="g-add" style="width:100%">Criar tanque</button>
-    ${secoes.map((sc) => { const l = lista.filter((g) => g.secao === sc); return `<h3>${esc(SECOES[sc])}</h3>${l.length ? `<div class="regs-lista">${l.map((g) => `<button class="item" data-id="${g.id}"><div class="h"><span>${esc(g.nome)}${g.ativo ? '' : ' <span class="badge">desativado</span>'}</span><span class="hint">${g.registros} registro(s)</span></div></button>`).join('')}</div>` : '<div class="empty">Nenhum tanque. Os registros desta usinagem não pedem tanque.</div>'}`; }).join('')}`;
-  const recarrega = () => { for (const k of Object.keys(DEP)) delete cache['gr' + k]; admTanques(box); };
+    ${field('g-mr', 'Metros por rolo de filtro', tNum('g-mr', '', 'm'), 0, 'vazio = usa o da usinagem')}
+    <button class="btn" id="g-add" style="width:100%">Criar tanque</button>`;
+  const recarrega = () => { for (const k of Object.keys(DEP)) { delete cache['gr' + k]; delete cache['ro' + k]; } admTanques(box); };
+  const mrOk = (v) => (!String(v).trim() ? '' : !(num(v) > 0) ? 'Informe um número maior que 0 ou deixe vazio.' : '');
+  box.querySelectorAll('[data-ro]').forEach((b) => (b.onclick = () => {
+    const sc = b.dataset.ro, v = val('r-' + sc);
+    if (mrOk(v)) return toast(mrOk(v), null, true);
+    ocupado('ro-' + sc, 'Salvando…', async () => { await api('/api/admin/rolos/' + sc, { method: 'PUT', body: { metros: v } }); recarrega(); toast('Metragem do rolo salva'); });
+  }));
   const dup = (nome, sc, id) => lista.some((g) => g.id !== id && g.secao === sc && g.nome.toLowerCase() === nome.trim().toLowerCase());
-  live([['g-nome', (v) => (!v.trim() ? 'Informe o nome.' : dup(v, val('g-sec')) ? 'Já existe um tanque com esse nome nessa usinagem.' : '')], ['g-sec', R.req('A usinagem')]], 'g-add');
+  live([['g-nome', (v) => (!v.trim() ? 'Informe o nome.' : dup(v, val('g-sec')) ? 'Já existe um tanque com esse nome nessa usinagem.' : '')], ['g-sec', R.req('A usinagem')], ['g-mr', mrOk]], 'g-add');
   $('g-add').onclick = () => ocupado('g-add', 'Criando…', async () => {
     store.set('cd-tq-secao', val('g-sec'));
-    await api('/api/admin/tanques', { method: 'POST', body: { nome: val('g-nome').trim(), secao: val('g-sec') } });
+    await api('/api/admin/tanques', { method: 'POST', body: { nome: val('g-nome').trim(), secao: val('g-sec'), metros_rolo: val('g-mr') } });
     recarrega(); toast('Tanque criado');
   });
   box.querySelectorAll('[data-id]').forEach((b) => (b.onclick = () => {
     const g = lista.find((x) => x.id === +b.dataset.id);
     folha('Editar tanque', `${field('ge-nome', 'Nome', `<input id="ge-nome" maxlength="60" value="${esc(g.nome)}">`)}
       ${field('ge-sec', 'Usinagem', seg('ge-sec', secoes.map((x) => [x, SECOES[x]]), g.secao))}
+      ${field('ge-mr', 'Metros por rolo de filtro', tNum('ge-mr', g.metros_rolo ?? '', 'm'), 0, 'vazio = usa o da usinagem')}
       <p class="hint" style="margin-top:-6px">${g.registros} registro(s) neste tanque. Renomeando, eles passam a mostrar o nome novo.</p>
       <div class="msg" id="sh-msg"></div><div class="row"><button class="btn" id="sv">Salvar</button></div>
       <div class="row mt"><button class="btn ghost" id="ge-at" style="color:${g.ativo ? 'var(--red)' : 'var(--blueD)'}">${g.ativo ? 'Desativar (some dos novos registros)' : 'Reativar'}</button></div>
       ${g.registros ? '' : '<div class="row mt"><button class="btn ghost" id="ge-del" style="color:var(--red)">Excluir tanque</button></div>'}`, () => {
-      live([['ge-nome', (v) => (!v.trim() ? 'Informe o nome.' : dup(v, val('ge-sec'), g.id) ? 'Já existe um tanque com esse nome nessa usinagem.' : '')], ['ge-sec', R.req('A usinagem')]], 'sv');
-      const salva = (ativo) => api('/api/admin/tanques/' + g.id, { method: 'PUT', body: { nome: val('ge-nome').trim(), secao: val('ge-sec'), ativo } });
-      $('sv').onclick = () => salvaFolha(async () => { await salva(!!g.ativo); layer.innerHTML = ''; recarrega(); toast('Tanque atualizado'); });
-      $('ge-at').onclick = () => ocupado('ge-at', 'Salvando…', async () => { await salva(!g.ativo); layer.innerHTML = ''; recarrega(); toast(g.ativo ? 'Tanque desativado' : 'Tanque reativado'); });
-      if ($('ge-del')) $('ge-del').onclick = () => ocupado('ge-del', 'Excluindo…', async () => { await api('/api/admin/tanques/' + g.id, { method: 'DELETE' }); layer.innerHTML = ''; recarrega(); toast('Tanque excluído'); });
+      live([['ge-nome', (v) => (!v.trim() ? 'Informe o nome.' : dup(v, val('ge-sec'), g.id) ? 'Já existe um tanque com esse nome nessa usinagem.' : '')], ['ge-sec', R.req('A usinagem')], ['ge-mr', mrOk]], 'sv');
+      const salva = (ativo) => api('/api/admin/tanques/' + g.id, { method: 'PUT', body: { nome: val('ge-nome').trim(), secao: val('ge-sec'), ativo, metros_rolo: val('ge-mr') } });
+      $('sv').onclick = () => salvaFolha(async () => { await salva(!!g.ativo); fechaFolha(); recarrega(); toast('Tanque atualizado'); });
+      $('ge-at').onclick = () => ocupado('ge-at', 'Salvando…', async () => { await salva(!g.ativo); fechaFolha(); recarrega(); toast(g.ativo ? 'Tanque desativado' : 'Tanque reativado'); });
+      if ($('ge-del')) $('ge-del').onclick = () => ocupado('ge-del', 'Excluindo…', async () => { await api('/api/admin/tanques/' + g.id, { method: 'DELETE' }); fechaFolha(); recarrega(); toast('Tanque excluído'); });
     });
   }));
 }
@@ -694,7 +745,7 @@ async function admCTs(box, dep) {
     recarrega(); toast(`${mud.length} preço(s) atualizado(s)`);
   });
   box.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => folha('Remover CT ' + b.dataset.del + '?', '<p>Os registros já feitos com esse CT continuam no histórico. Ele só deixa de aparecer para novos registros.</p><div class="row"><button class="btn ghost" data-close>Cancelar</button><button class="btn dang" id="rm">Remover</button></div>', () => {
-    $('rm').onclick = () => ocupado('rm', 'Removendo…', async () => { await api('/api/admin/cts/' + encodeURIComponent(b.dataset.del) + '/' + encodeURIComponent(b.dataset.tipo), { method: 'DELETE' }); layer.innerHTML = ''; recarrega(); toast('CT removido'); });
+    $('rm').onclick = () => ocupado('rm', 'Removendo…', async () => { await api('/api/admin/cts/' + encodeURIComponent(b.dataset.del) + '/' + encodeURIComponent(b.dataset.tipo), { method: 'DELETE' }); fechaFolha(); recarrega(); toast('CT removido'); });
   })));
   $('imp-b').onclick = () => ocupado('imp-b', 'Importando…', async () => {
     const r = await api('/api/admin/cts/importar', { method: 'POST', body: { linhas: val('imp') } });
@@ -734,9 +785,9 @@ async function admMaquinas(box, dep) {
     $('sv').onclick = () => salvaFolha(async () => {
       const body = { departamento: dep, maquina: val('m-maq'), ct: val('m-ct'), secao: val('m-sec'), oleo: val('m-oleo'), volume: val('m-vol') === '' ? null : num(val('m-vol')), concentracao: val('m-conc'), conc_ref: val('m-cref') === '' ? null : num(val('m-cref')), ph: val('m-ph'), fator: val('m-fat') === '' ? null : num(val('m-fat')) };
       await api('/api/admin/maquinas' + (m ? '/' + m.id : ''), { method: m ? 'PUT' : 'POST', body });
-      delete cache['mq' + dep]; layer.innerHTML = ''; recarrega(); toast(m ? 'Máquina atualizada' : 'Máquina adicionada');
+      delete cache['mq' + dep]; fechaFolha(); recarrega(); toast(m ? 'Máquina atualizada' : 'Máquina adicionada');
     });
-    if (m) $('dl').onclick = () => ocupado('dl', 'Removendo…', async () => { await api('/api/admin/maquinas/' + m.id, { method: 'DELETE' }); delete cache['mq' + dep]; layer.innerHTML = ''; recarrega(); toast('Máquina removida'); });
+    if (m) $('dl').onclick = () => ocupado('dl', 'Removendo…', async () => { await api('/api/admin/maquinas/' + m.id, { method: 'DELETE' }); delete cache['mq' + dep]; fechaFolha(); recarrega(); toast('Máquina removida'); });
   });
   $('mq-n').onclick = () => abre(null);
   box.querySelectorAll('.item').forEach((b) => (b.onclick = () => abre(lista.find((x) => x.id === +b.dataset.id))));
@@ -846,10 +897,18 @@ async function vInfo() {
 }
 
 // ---------- folha e aviso ----------
+// fecha a janela com animação; a próxima folha() pode abrir sem esperar
+function fechaFolha() {
+  const ov = layer.querySelector('.ov');
+  if (!ov) return;
+  if (semAnimacao()) return ov.remove();
+  if (ov.classList.contains('fecha')) return;
+  ov.classList.add('fecha'); setTimeout(() => ov.remove(), 190);
+}
 function folha(title, html, bind) {
   layer.innerHTML = `<div class="ov"><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><button class="x" data-close aria-label="Fechar">✕</button><h2>${esc(title)}</h2>${html}</div></div>`;
   const ov = layer.firstChild;
-  ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) layer.innerHTML = ''; });
+  ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) fechaFolha(); });
   bind && bind();
 }
 let tt;
@@ -861,7 +920,7 @@ function toast(msg, desfazer, ruim) {
   if (desfazer) t.querySelector('button').onclick = () => { t.remove(); desfazer(); };
   tt = setTimeout(() => t.remove(), desfazer ? 7000 : ruim ? 5000 : 2600);
 }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') layer.innerHTML = ''; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fechaFolha(); });
 
 // ---------- partida ----------
 (async () => {

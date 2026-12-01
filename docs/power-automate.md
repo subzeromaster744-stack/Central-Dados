@@ -196,6 +196,12 @@ Esquema (Central de Fluidos):
     "consumo": {
       "type": "number"
     },
+    "rolos": {
+      "type": "number"
+    },
+    "metros_rolo": {
+      "type": "number"
+    },
     "custo": {
       "type": "number"
     },
@@ -217,7 +223,7 @@ Esquema (Central de Fluidos):
 Os textos seguem o formato das listas antigas: Departamento `BR-SC-JGS-WEL-10-M1:DEP Usinagem Eixos` /
 `BR-SC-JGS-WEL-10-M1:DEP Usinagem de Fundidos`; tipo `Ecocool SYN 6002`, `Ecocool S-SYN 2001`,
 `Houghto 5089`, `MQL`, `DIAGRIND 535/25 AVEX`, `Microcut 515 FW`; Período `1° Turno` nas máquinas e
-`1º turno` na Central. Campos extras que as listas antigas não têm: `secao` (Fundidos I / II), `tanque` (grupo da Central, só aparece quando a usinagem tem grupos),
+`1º turno` na Central. Campos extras que as listas antigas não têm: `secao` (Fundidos I / II), `tanque` (tanque da Central, só aparece quando a usinagem tem tanques), `rolos` e `metros_rolo` (só no filtro: o `consumo` já vem em **metros** = rolos × metros por rolo),
 `custo_total` e `id_app` (número do registro no app) — crie colunas para eles se quiser guardar.
 
 ## Se der erro
