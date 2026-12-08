@@ -13,6 +13,9 @@ Ele roda na Cloudflare (Worker com arquivos estáticos) e guarda os dados no ban
 - **Filtro em rolos:** na Central o filtro é lançado em rolos. Em Admin › Tanques e rolos o admin informa quantos metros tem o rolo de cada usinagem e, se precisar, de cada tanque. O registro grava os metros (rolos × metragem do dia); custo, exportação e lista do SharePoint usam metros.
 - **Óleos da Fundidos:** no menu aparecem só os óleos que têm CT cadastrado na usinagem escolhida (I ou II).
 - **Quem pode mexer:** cada registro guarda quem lançou. Só essa pessoa ou um admin altera ou exclui; os outros só veem. Exportar e importar ficam só para o admin.
+- **Sem sinal:** se a internet cair na hora de enviar, o registro fica guardado no celular (aviso amarelo no topo) e vai sozinho quando a conexão voltar, mesmo com o app fechado e aberto de novo. Cada registro leva um código, então reenviar nunca duplica. Se o servidor recusar um guardado, o aviso fica vermelho e mostra o motivo.
+- **Senha errada:** 8 tentativas seguidas bloqueiam aquele login por 15 minutos; redefinir a senha pelo admin libera na hora.
+- **Segurança do navegador:** cabeçalhos em `public/_headers` (CSP, sem iframe, nosniff). Se mudar os `<script>` do `index.html`, atualize os hashes da CSP.
 - **App no celular (PWA):** pode ser instalado na tela inicial (Android: menu do Chrome › Instalar app; iPhone: Safari › Compartilhar › Adicionar à Tela de Início). Abre em tela cheia e as telas carregam mesmo sem internet; os envios precisam de conexão.
 - **Tema:** claro, escuro ou automático (Minha conta), e um atalho no fim do menu.
 - **SharePoint:** cada registro novo sai num feed RSS (`/api/feed/mi` e `/api/feed/cf`, protegido pelo Secret `FEED_KEY`) que um fluxo do Power Automate lê para criar o item nas listas. Passo a passo em [docs/power-automate.md](docs/power-automate.md).

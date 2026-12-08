@@ -56,10 +56,12 @@ function confereVersao(res) {
     document.body.appendChild(t);
   }
 }
-async function api(path, { method = 'GET', body } = {}) {
+async function api(path, { method = 'GET', body, prazo = 25000 } = {}) {
   let res;
-  try { res = await fetch(path, { method, headers: { 'content-type': 'application/json', ...authH() }, body: body ? JSON.stringify(body) : undefined }); }
-  catch { throw new Error('Sem conexão. Verifique a internet e tente de novo.'); }
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), prazo); // sinal fraco: não fica esperando para sempre
+  try { res = await fetch(path, { method, headers: { 'content-type': 'application/json', ...authH() }, body: body ? JSON.stringify(body) : undefined, signal: ctl.signal }); }
+  catch { const e = new Error('Sem conexão. Verifique a internet e tente de novo.'); e.semRede = true; throw e; }
+  finally { clearTimeout(t); }
   confereVersao(res);
   const d = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/api/login') { store.set('cd-token', null); ME = null; vLogin(d.erro); throw new Error(d.erro || 'Entre de novo.'); }
@@ -118,9 +120,73 @@ if ('serviceWorker' in navigator) window.addEventListener('load', () => navigato
 function faixaOffline() {
   let f = document.querySelector('.offline');
   if (navigator.onLine) { f?.remove(); return; }
-  if (!f) { f = document.createElement('div'); f.className = 'offline'; f.textContent = 'Sem internet: os registros não podem ser enviados agora.'; document.querySelector('.top').after(f); }
+  if (!f) { f = document.createElement('div'); f.className = 'offline'; f.textContent = 'Sem internet: o que você registrar fica guardado no celular e é enviado quando a internet voltar.'; document.querySelector('.top').after(f); }
 }
-window.addEventListener('online', faixaOffline); window.addEventListener('offline', faixaOffline);
+window.addEventListener('online', () => { faixaOffline(); enviaFila(); }); window.addEventListener('offline', faixaOffline);
+
+// ---------- fila de envio: registro feito sem sinal fica guardado no aparelho ----------
+// Cada registro leva um código (cliente_id); reenviar o mesmo código não duplica no servidor.
+const FILA = 'cd-fila';
+const fila = () => store.get(FILA) || [];
+const minhaFila = () => (ME ? fila().filter((x) => x.usuario === ME.id) : []);
+const novoId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+function salvaFila(l) { store.set(FILA, l.length ? l : null); faixaFila(); }
+// envia; se não houver sinal, guarda e devolve { guardado: true }
+async function enviaRegistro(path, body, rotulo) {
+  const b = { ...body, cliente_id: novoId() };
+  try { return { r: await api(path, { method: 'POST', body: b }) }; }
+  catch (e) {
+    if (!e.semRede) throw e;
+    salvaFila([...fila(), { path, body: b, rotulo, quando: new Date().toISOString(), usuario: ME.id }]);
+    return { guardado: true };
+  }
+}
+let enviandoFila = false;
+async function enviaFila() {
+  if (enviandoFila || !ME || !navigator.onLine) return;
+  if (!minhaFila().some((x) => !x.erro)) return faixaFila();
+  enviandoFila = true; faixaFila();
+  let foram = 0;
+  try {
+    for (const it of minhaFila().filter((x) => !x.erro)) {
+      try { await api(it.path, { method: 'POST', body: it.body }); salvaFila(fila().filter((x) => x.body.cliente_id !== it.body.cliente_id)); foram++; }
+      catch (e) {
+        if (e.semRede || !ME) break; // sem sinal de novo ou precisa entrar: tenta depois
+        salvaFila(fila().map((x) => (x.body.cliente_id === it.body.cliente_id ? { ...x, erro: e.message } : x)));
+      }
+    }
+  } finally { enviandoFila = false; faixaFila(); }
+  if (foram) {
+    for (const k in cache) if (k.startsWith('menu')) delete cache[k];
+    toast(foram === 1 ? 'O registro guardado no celular foi enviado' : `${foram} registros guardados no celular foram enviados`);
+    if (view.v === 'menu' && !layer.firstChild) vMenu();
+  }
+}
+function faixaFila() {
+  let f = document.querySelector('.fila');
+  const l = minhaFila(), ruins = l.filter((x) => x.erro), esperando = l.length - ruins.length;
+  if (!l.length) { f?.remove(); return; }
+  if (!f) { f = document.createElement('div'); f.className = 'fila'; (document.querySelector('.offline') || document.querySelector('.top')).after(f); }
+  f.classList.toggle('ruim', !!ruins.length);
+  f.innerHTML = ruins.length
+    ? `<span>${ruins.length === 1 ? '1 registro guardado não foi aceito pelo servidor' : `${ruins.length} registros guardados não foram aceitos`}.</span><button type="button" id="fila-ver">Ver</button>`
+    : `<span>${enviandoFila ? 'Enviando' : esperando === 1 ? '1 registro guardado no celular,' : `${esperando} registros guardados no celular,`}${enviandoFila ? '…' : ' esperando internet.'}</span>${enviandoFila ? '' : '<button type="button" id="fila-env">Enviar agora</button>'}`;
+  if ($('fila-env')) $('fila-env').onclick = () => (navigator.onLine ? enviaFila() : toast('Ainda sem internet', null, true));
+  if ($('fila-ver')) $('fila-ver').onclick = verFila;
+}
+function verFila() {
+  const l = minhaFila();
+  folha('Registros guardados', `<p class="hint" style="font-size:14px;margin-top:0">Estes registros foram feitos sem internet e o servidor recusou ao receber. Lance de novo com os dados certos e descarte o guardado.</p>
+    <div class="regs-lista">${l.map((x) => `<div class="item"><div class="h"><span>${esc(x.rotulo || 'Registro')}</span><span class="hint">${new Date(x.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span></div>
+      <div class="v">${x.erro ? `<span style="color:var(--red)">${esc(x.erro)}</span>` : '<span>Esperando internet</span>'}</div>
+      ${x.erro ? `<div class="row mt"><button class="btn ghost sm" data-de="${esc(x.body.cliente_id)}" style="color:var(--red)">Descartar</button><button class="btn ghost sm" data-re="${esc(x.body.cliente_id)}">Tentar de novo</button></div>` : ''}</div>`).join('')}</div>
+    <div class="row mt"><button class="btn ghost" data-close>Fechar</button></div>`, () => {
+    layer.querySelectorAll('[data-de]').forEach((b) => (b.onclick = () => { salvaFila(fila().filter((x) => x.body.cliente_id !== b.dataset.de)); minhaFila().length ? verFila() : fechaFolha(); toast('Registro guardado descartado'); }));
+    layer.querySelectorAll('[data-re]').forEach((b) => (b.onclick = () => { salvaFila(fila().map((x) => (x.body.cliente_id === b.dataset.re ? { ...x, erro: undefined } : x))); fechaFolha(); enviaFila(); }));
+  });
+}
+setInterval(enviaFila, 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') enviaFila(); });
 
 // ---------- navegação ----------
 // troca de tela: a anterior fica levemente apagada enquanto carrega; a nova entra deslizando
@@ -226,7 +292,7 @@ function vLogin(msg) {
     $('l-msg').textContent = '';
     try {
       const r = await api('/api/login', { method: 'POST', body: { login: val('l-user'), senha: val('l-pass') } });
-      store.set('cd-token', r.token); ME = deUsuario(r.usuario); limpaCache(); pilha = []; view = { v: 'menu' }; render();
+      store.set('cd-token', r.token); ME = deUsuario(r.usuario); limpaCache(); pilha = []; view = { v: 'menu' }; render(); faixaFila(); enviaFila();
     } catch (e) { $('l-msg').textContent = e.message; $('l-ok').disabled = false; $('l-ok').textContent = 'Entrar'; }
   });
   $('l-ok').onclick = ir;
@@ -237,7 +303,7 @@ function vLogin(msg) {
 async function sair() {
   try { await api('/api/logout', { method: 'POST' }); } catch {}
   store.set('cd-token', null); ME = null; cfD = null; limpaCache(); pilha = []; view = { v: 'menu' };
-  vLogin();
+  faixaFila(); vLogin();
 }
 function vConta() {
   const novo = ME.trocar;
@@ -364,10 +430,11 @@ async function vCF() {
     pega();
     if (s < 3) { cfD.step++; vCF().then(() => { window.scrollTo(0, 0); entra('vai'); }); return; }
     ocupado('nx', 'Enviando…', async () => {
-      await api('/api/cf', { method: 'POST', body: { ...cfD, ...(cfD.produto === FILTRO ? { rolos: cfD.consumo, consumo: undefined } : {}), departamento: D, responsavel: ME.nome } });
       const sc = cfD.secao, tq = cfD.tanque;
+      const rot = 'Central de Fluidos' + (multiSecao(D) ? ' · ' + SECOES[sc] : '') + (tq ? ' · ' + tq : '') + ' · ' + br(cfD.data);
+      const env = await enviaRegistro('/api/cf', { ...cfD, ...(cfD.produto === FILTRO ? { rolos: cfD.consumo, consumo: undefined } : {}), departamento: D, responsavel: ME.nome }, rot);
       cfD = null;
-      go({ v: 'ok', k: 'cf', msg: 'Central de Fluidos' + (multiSecao(D) ? ' · ' + SECOES[sc] : '') + (tq ? ' · ' + tq : ''), novo: { v: 'cf', dep: D, secao: sc }, hist: { v: 'hist', id: 'cf', dep: D, sec: multiSecao(D) ? sc : '' } });
+      go({ v: 'ok', guardado: env.guardado, k: 'cf', msg: 'Central de Fluidos' + (multiSecao(D) ? ' · ' + SECOES[sc] : '') + (tq ? ' · ' + tq : ''), novo: { v: 'cf', dep: D, secao: sc }, hist: { v: 'hist', id: 'cf', dep: D, sec: multiSecao(D) ? sc : '' } });
     });
   };
 }
@@ -422,14 +489,17 @@ async function vOil() {
   live(oilRegras(o), 'send', oilCusto(lista, null, maqs));
   $('toH').onclick = () => go(hist);
   $('send').onclick = () => ocupado('send', 'Enviando…', async () => {
-    await api('/api/mi', { method: 'POST', body: { ...oilLe(o), tipo: o.id, departamento: D, secao: S, turno: ME.turno, responsavel: ME.nome } });
-    go({ v: 'ok', k: o.id, msg: o.nome + (multiSecao(D) ? ' · ' + SECOES[S] : ''), novo: { v: 'oil', id: o.id, dep: D, secao: S }, hist });
+    const corpoMI = { ...oilLe(o), tipo: o.id, departamento: D, secao: S, turno: ME.turno, responsavel: ME.nome };
+    const env = await enviaRegistro('/api/mi', corpoMI, `${o.nome} · CT ${corpoMI.ct} · ${br(corpoMI.data)}`);
+    go({ v: 'ok', guardado: env.guardado, k: o.id, msg: o.nome + (multiSecao(D) ? ' · ' + SECOES[S] : ''), novo: { v: 'oil', id: o.id, dep: D, secao: S }, hist });
   });
 }
 
 function vOk() {
-  titulo('Registro enviado');
-  app.innerHTML = `<div class="card pad ok"><div class="mark">✓</div><h2>Registro enviado</h2><p>${gota(view.k)} ${esc(view.msg)} · ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p></div>
+  const g = view.guardado;
+  titulo(g ? 'Registro guardado' : 'Registro enviado');
+  app.innerHTML = `<div class="card pad ok${g ? ' guardado' : ''}"><div class="mark">${g ? '⏳' : '✓'}</div><h2>${g ? 'Guardado no celular' : 'Registro enviado'}</h2><p>${gota(view.k)} ${esc(view.msg)} · ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p>
+    ${g ? '<p class="hint" style="margin-top:10px;font-size:14px">Sem sinal agora. O registro vai sozinho para o sistema quando a internet voltar, mesmo se você fechar o app. Não precisa lançar de novo.</p>' : ''}</div>
   <div class="acoes"><button class="btn ghost" id="m">Início</button><button class="btn ghost" id="h">Histórico</button><button class="btn" id="a">Novo registro</button></div>`;
   $('a').onclick = () => { pilha.pop(); go(view.novo, false); };
   $('h').onclick = () => { pilha = [{ v: 'menu' }]; go(view.hist, false); };
@@ -928,6 +998,6 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fechaFolha
   await recarregaConfig();
   if (!store.get('cd-token')) return vLogin();
   try { ME = deUsuario(await api('/api/me')); }
-  catch (e) { if (store.get('cd-token')) { app.innerHTML = `<div class="empty">${esc(e.message)}</div><div class="row mt"><button class="btn ghost" onclick="location.reload()">Tentar de novo</button></div>`; } return; }
-  render();
+  catch (e) { if (store.get('cd-token')) { app.innerHTML = `<div class="empty">${esc(e.message)}</div><div class="row mt"><button class="btn ghost" id="recarrega">Tentar de novo</button></div>`; $('recarrega').onclick = () => location.reload(); } return; }
+  render(); faixaFila(); enviaFila();
 })();

@@ -330,3 +330,8 @@ section.bloco:last-of-type{border-bottom:0}
 /* menos movimento quando o celular pede */
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 #app.quieto .tile{animation:none}
+/* registros guardados no celular esperando internet */
+.fila{position:sticky;top:0;z-index:4;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 12px;padding:7px 12px;background:light-dark(#fff4dc,#2a2210);color:light-dark(#7a4a00,#f1c15b);font-size:14px;font-weight:600;text-align:center;box-shadow:0 1px 0 var(--line);animation:fade .25s ease}
+.fila.ruim{background:light-dark(#fde8ea,#3a1418);color:var(--red)}
+.fila button{min-height:34px;padding:2px 12px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit;font-weight:700;font-size:13px}
+.ok.guardado .mark{background:light-dark(#f1b43c,#b98418);font-size:38px}

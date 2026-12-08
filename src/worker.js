@@ -263,6 +263,14 @@ function senhaNova(v) {
   return s;
 }
 const publico = (u) => ({ id: u.id, login: u.login, nome: u.nome, departamento: u.departamento, turno: u.turno, admin: !!u.admin, ativo: !!u.ativo, trocar_senha: !!u.trocar_senha });
+// mesmo código de envio = mesmo registro (reenvio depois de sinal fraco não duplica)
+const jaEnviado = (env, tabela, cid) => (cid ? env.DB.prepare(`SELECT * FROM ${tabela} WHERE cliente_id = ?`).bind(cid).first() : null);
+async function semDuplicar(env, tabela, cid, insere) {
+  try { return await insere(); }
+  catch (e) { const ja = /UNIQUE/i.test(String(e)) && (await jaEnviado(env, tabela, cid)); if (ja) return ja; throw e; }
+}
+// senha errada 8 vezes seguidas: bloqueia o login por 15 minutos
+const MAX_FALHAS = 8, BLOQUEIO_MIN = 15;
 async function abreSessao(env, u) {
   const token = b64(crypto.getRandomValues(new Uint8Array(32))).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' }[c]));
   const exp = new Date(Date.now() + 90 * 864e5).toISOString();
@@ -347,6 +355,16 @@ async function api(req, env, url) {
     const b = await corpo(req);
     const login = texto(b.login, 60).toLowerCase(), senha = String(b.senha ?? '');
     if (!login || !senha) falha(400, 'Informe usuário e senha.');
+    const tent = await env.DB.prepare('SELECT falhas, ate FROM tentativas_login WHERE login = ?').bind(login).first();
+    if (tent?.ate && tent.ate > agora()) {
+      const min = Math.max(1, Math.ceil((Date.parse(tent.ate) - Date.now()) / 60000));
+      falha(429, `Muitas tentativas com senha errada. Tente de novo em ${min} minuto${min > 1 ? 's' : ''} ou peça ao admin para redefinir sua senha.`);
+    }
+    const errou = async () => {
+      const f = (tent && !tent.ate ? tent.falhas : 0) + 1, ate = f >= MAX_FALHAS ? new Date(Date.now() + BLOQUEIO_MIN * 60000).toISOString() : null;
+      await env.DB.prepare('INSERT INTO tentativas_login (login, falhas, ate) VALUES (?,?,?) ON CONFLICT(login) DO UPDATE SET falhas = excluded.falhas, ate = excluded.ate').bind(login, ate ? 0 : f, ate).run();
+      falha(401, ate ? `Usuário ou senha incorretos. Muitas tentativas: aguarde ${BLOQUEIO_MIN} minutos.` : f >= MAX_FALHAS - 2 ? `Usuário ou senha incorretos. Restam ${MAX_FALHAS - f} tentativa(s) antes de bloquear por ${BLOQUEIO_MIN} minutos.` : 'Usuário ou senha incorretos.');
+    };
     let u = await env.DB.prepare('SELECT * FROM usuarios WHERE login = ?').bind(login).first();
     // "admin" + Secret ADMIN_PASSWORD sempre entra (primeiro acesso e recuperação)
     const mestre = login === 'admin' && env.ADMIN_PASSWORD && (await igual(senha, env.ADMIN_PASSWORD));
@@ -354,8 +372,9 @@ async function api(req, env, url) {
       u = await env.DB.prepare(`INSERT INTO usuarios (login, nome, departamento, turno, admin, senha, trocar_senha, criado_em)
         VALUES ('admin','Administrador','Eixos','Turno Normal',1,?,0,?) RETURNING *`).bind(await hashSenha(senha), agora()).first();
     }
-    if (mestre && u && !u.admin) falha(401, 'Usuário ou senha incorretos.');
-    if (!u || (!mestre && !(await confereSenha(senha, u.senha)))) falha(401, 'Usuário ou senha incorretos.');
+    if (mestre && u && !u.admin) await errou();
+    if (!u || (!mestre && !(await confereSenha(senha, u.senha)))) await errou();
+    if (tent) await env.DB.prepare('DELETE FROM tentativas_login WHERE login = ?').bind(login).run();
     if (!u.ativo && !mestre) falha(403, 'Esse usuário está desativado. Fale com o admin.');
     if (mestre && !u.ativo) await env.DB.prepare('UPDATE usuarios SET ativo = 1 WHERE id = ?').bind(u.id).run();
     return json({ token: await abreSessao(env, u), usuario: publico(u) });
@@ -450,9 +469,11 @@ async function api(req, env, url) {
     if (m === 'POST' && seg.length === 1) {
       const b = await corpo(req);
       podeDep(u, b.departamento);
+      const cid = texto(b.cliente_id, 64) || null;
+      const ja = await jaEnviado(env, 'registros_mi', cid); if (ja) return json(ja);
       const v = await validaMI(env, b);
-      const r = await env.DB.prepare(`INSERT INTO registros_mi (tipo, departamento, secao, data, ct, concentracao, ph, reposicao, preco, turno, responsavel, usuario_id, criado_em)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(v.tipo, v.departamento, v.secao, v.data, v.ct, v.concentracao, v.ph, v.reposicao, v.preco, v.turno, u.nome, u.id, agora()).first();
+      const r = await semDuplicar(env, 'registros_mi', cid, () => env.DB.prepare(`INSERT INTO registros_mi (tipo, departamento, secao, data, ct, concentracao, ph, reposicao, preco, turno, responsavel, usuario_id, cliente_id, criado_em)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(v.tipo, v.departamento, v.secao, v.data, v.ct, v.concentracao, v.ph, v.reposicao, v.preco, v.turno, u.nome, u.id, cid, agora()).first());
       return json(r, 201);
     }
     const id = +seg[1];
@@ -493,9 +514,11 @@ async function api(req, env, url) {
     if (m === 'POST' && seg.length === 1) {
       const b = await corpo(req);
       podeDep(u, b.departamento);
+      const cid = texto(b.cliente_id, 64) || null;
+      const ja = await jaEnviado(env, 'registros_cf', cid); if (ja) return json(ja);
       const v = await validaCF(env, b);
-      const r = await env.DB.prepare(`INSERT INTO registros_cf (departamento, secao, tanque, data, turno, ph, concentracao, produto, descricao, consumo, rolos, metros_rolo, preco, observacoes, responsavel, usuario_id, criado_em)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(v.departamento, v.secao, v.tanque, v.data, v.turno, v.ph, v.concentracao, v.produto, v.descricao, v.consumo, v.rolos, v.metros_rolo, v.preco, v.observacoes, u.nome, u.id, agora()).first();
+      const r = await semDuplicar(env, 'registros_cf', cid, () => env.DB.prepare(`INSERT INTO registros_cf (departamento, secao, tanque, data, turno, ph, concentracao, produto, descricao, consumo, rolos, metros_rolo, preco, observacoes, responsavel, usuario_id, cliente_id, criado_em)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(v.departamento, v.secao, v.tanque, v.data, v.turno, v.ph, v.concentracao, v.produto, v.descricao, v.consumo, v.rolos, v.metros_rolo, v.preco, v.observacoes, u.nome, u.id, cid, agora()).first());
       return json(r, 201);
     }
     const id = +seg[1];
@@ -581,6 +604,7 @@ async function admin(req, env, seg, m, eu) {
       await env.DB.batch([
         env.DB.prepare('UPDATE usuarios SET senha = ?, trocar_senha = 1, alterado_em = ? WHERE id = ?').bind(await hashSenha(senhaNova(senha)), agora(), id),
         env.DB.prepare('DELETE FROM sessoes WHERE usuario_id = ?').bind(id),
+        env.DB.prepare('DELETE FROM tentativas_login WHERE login = (SELECT login FROM usuarios WHERE id = ?)').bind(id), // senha nova libera o bloqueio
       ]);
       return json({ ok: true });
     }
