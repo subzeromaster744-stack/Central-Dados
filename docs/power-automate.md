@@ -259,6 +259,33 @@ no histórico importado, pelo **ID** do item na lista. Itens criados antes de o 
 não têm como ser achados: apague esses direto no app. O resultado aparece na saída da ação RSS
 ("Registro 123 apagado no app", "já estava apagado" ou "nenhum registro corresponde").
 
+## 5. Apagou na lista → apaga no app (sem ser administrador do site)
+
+Alternativa ao item 4 quando a conta não é administradora do site. Um fluxo **agendado** lê da lista
+os itens dos últimos 3 dias e manda os números dos Títulos para o app. O app guarda quais já viu na lista;
+o que já foi visto e **sumiu** da lista é apagado no app (vai para a lixeira, dá para restaurar).
+Demora até o próximo horário do fluxo (ex.: 30 min).
+
+Travas: só registros feitos no app, dos últimos dias e que já apareceram na lista antes (registro que
+nunca chegou na lista não é apagado); lista vazia não apaga nada; mais de 15 sumidos de uma vez não apaga nada.
+
+Fluxo "Central-Dados ← conferência (Máquinas Individuais)":
+
+1. **Criar › Fluxo da nuvem agendado**: a cada **30 minutos**.
+2. **SharePoint › Obter itens** (*Get items*): site e lista das Máquinas Individuais.
+   - **Consulta de filtro** (*Filter Query*), por expressão (fx):
+     `concat('Created ge ''', addDays(utcNow(), -3, 'yyyy-MM-ddTHH:mm:ssZ'), '''')`
+   - **Contagem superior** (*Top Count*): `5000`
+3. **Operações de Dados › Selecionar** (*Select*):
+   - **De** (*From*): `value` do Obter itens
+   - **Mapear** (*Map*): mude para modo texto (ícone **T**) e, por expressão (fx):
+     `replace(coalesce(item()?['Title'], ''), 'central-dados-mi-', '')`
+4. **RSS › Listar todos os itens do feed RSS**, URL por expressão (fx), trocando a chave:
+   `concat('https://central-dados.subzeromaster744.workers.dev/api/sync/presentes/mi?chave=SUA_CHAVE&dias=3&ids=', join(body('Select'), ','))`
+5. **Salvar**. Para a Central: Salvar como, trocar a lista e `mi` por `cf` nas expressões dos passos 3 e 4.
+
+A saída da ação RSS mostra o resumo ("Conferidos N…; apagados no app: …").
+
 ## Organização sugerida
 
 - Quatro fluxos: **Central-Dados → Máquinas Individuais**, **Central-Dados → Central de Fluidos** (criam na lista) e

@@ -312,6 +312,38 @@ const xml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // Chamado pelo Power Automate com a ação RSS "Listar todos os itens do feed RSS" (conector padrão, sem premium),
 // por isso responde em RSS. Parâmetros: chave (FEED_KEY), id (ID do item na lista), titulo (Título do item).
 // Acha o registro pelo Título "central-dados-mi-123" (itens criados pelo fluxo) ou pelo ID da lista (histórico importado).
+// Conferência periódica (opção sem administrador do site). Um fluxo agendado lê da lista os itens
+// criados nos últimos `dias` dias e manda os números dos Títulos central-dados-{mi,cf}-N em `ids`.
+// - Registro que aparece na lista: guarda na_lista_em (passa a ser acompanhado).
+// - Registro que já foi visto na lista e não veio mais: apagado no app (lixeira).
+// Travas: só registros feitos no app, criados dentro da janela (com 1 h de folga) e já vistos na lista;
+// se faltarem mais de MAX_SUMIDOS de uma vez, não apaga nada (fluxo pode ter lido a lista errada).
+const MAX_SUMIDOS = 15;
+async function conferePresentes(env, url, qual) {
+  if (!env.FEED_KEY) falha(403, 'Sincronização desligada. Configure o Secret FEED_KEY na Cloudflare.');
+  if (!(await igual(url.searchParams.get('chave') || '', env.FEED_KEY))) falha(401, 'Chave inválida.');
+  const tabela = qual === 'mi' ? 'registros_mi' : 'registros_cf';
+  const dias = Math.min(7, Math.max(1, parseInt(url.searchParams.get('dias'), 10) || 3));
+  const ids = [...new Set((url.searchParams.get('ids') || '').split(/[,;\s]+/).filter((x) => /^\d{1,9}$/.test(x)).map(Number))];
+  const desde = new Date(Date.now() - dias * 864e5 + 36e5).toISOString(); // janela do fluxo, com 1 h de folga
+  const agoraIso = agora();
+  const linhas = (await env.DB.prepare(`SELECT id, na_lista_em FROM ${tabela} WHERE origem IS NULL AND excluido_em IS NULL AND criado_em >= ?`).bind(desde).all()).results;
+  const presentes = new Set(ids);
+  const vistos = linhas.filter((x) => presentes.has(x.id));
+  const sumidos = linhas.filter((x) => x.na_lista_em && !presentes.has(x.id));
+  const ops = [];
+  for (const x of vistos) if (!x.na_lista_em) ops.push(env.DB.prepare(`UPDATE ${tabela} SET na_lista_em = ? WHERE id = ?`).bind(agoraIso, x.id));
+  let msg;
+  if (!ids.length && linhas.some((x) => x.na_lista_em)) msg = 'A lista veio vazia: nada foi apagado (confira o filtro do fluxo).';
+  else if (sumidos.length > MAX_SUMIDOS) msg = `${sumidos.length} registros sumiram da lista de uma vez: por segurança nada foi apagado. Confira o fluxo (lista e filtro).`;
+  else {
+    for (const x of sumidos) ops.push(env.DB.prepare(`UPDATE ${tabela} SET excluido_em = ? WHERE id = ?`).bind(agoraIso, x.id));
+    msg = `Conferidos ${linhas.length} registros dos últimos ${dias} dias; ${vistos.length} estão na lista` + (sumidos.length ? `; apagados no app: ${sumidos.map((x) => x.id).join(', ')}.` : '; nenhum para apagar.');
+  }
+  if (ops.length) await env.DB.batch(ops);
+  const corpo = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Central-Dados · conferência</title><link>${xml(url.origin + '/')}</link><description>${xml(msg)}</description><item><title>${xml(msg)}</title><guid isPermaLink="false">confere-${qual}-${Date.now()}</guid><pubDate>${new Date().toUTCString()}</pubDate><description>${xml(msg)}</description></item></channel></rss>`;
+  return new Response(corpo, { headers: { 'content-type': 'application/rss+xml; charset=utf-8', 'cache-control': 'no-store' } });
+}
 async function excluidoNaLista(env, url, qual) {
   if (!env.FEED_KEY) falha(403, 'Sincronização desligada. Configure o Secret FEED_KEY na Cloudflare.');
   if (!(await igual(url.searchParams.get('chave') || '', env.FEED_KEY))) falha(401, 'Chave inválida.');
@@ -375,6 +407,7 @@ async function api(req, env, url) {
   // ---- feed RSS para o Power Automate levar os registros às listas do SharePoint ----
   if (m === 'GET' && (p === '/api/feed/mi' || p === '/api/feed/cf')) return feed(env, url, p.endsWith('/mi') ? 'mi' : 'cf');
   if (m === 'GET' && (p === '/api/sync/excluido/mi' || p === '/api/sync/excluido/cf')) return excluidoNaLista(env, url, p.endsWith('/mi') ? 'mi' : 'cf');
+  if (m === 'GET' && (p === '/api/sync/presentes/mi' || p === '/api/sync/presentes/cf')) return conferePresentes(env, url, p.endsWith('/mi') ? 'mi' : 'cf');
 
   // ---- login ----
   if (p === '/api/login' && m === 'POST') {
