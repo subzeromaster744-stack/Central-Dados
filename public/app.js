@@ -464,8 +464,8 @@ async function vCF() {
 function oilCampos(o, lista, r, maqs = []) {
   const opts = lista.map((c) => c.ct);
   if (r && !opts.includes(r.ct)) opts.unshift(r.ct);
-  const rot = (ct) => { const m = maqs.find((x) => x.ct === ct); return [ct, m ? `${ct} — ${m.maquina}` : ct]; };
-  return field('o-ct', 'Máquina (CT)', sel('o-ct', opts.map(rot), r?.ct, 'Escolha o CT')) + '<div id="o-maq"></div>' +
+  // na lista só o número do CT (com A/B); o nome da máquina aparece embaixo depois de escolher
+  return field('o-ct', 'Máquina (CT)', sel('o-ct', opts, r?.ct, 'Escolha o CT')) + '<div id="o-maq"></div>' +
     `<div class="grid2">${o.conc ? field('o-conc', 'Concentração', tNum('o-conc', r?.concentracao, '%'), 1) + '' : ''}${o.ph ? field('o-ph', 'pH', tNum('o-ph', r?.ph), 1) : ''}</div>` +
     field('o-rep', 'Reposição de óleo', tNum('o-rep', r?.reposicao, 'L')) +
     `<div class="grid2">${field('o-data', 'Data', tData('o-data', r?.data))}${r ? field('o-tur', 'Turno', sel('o-tur', TURNOS, r.turno)) : ''}</div>` +
