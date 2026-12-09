@@ -47,6 +47,7 @@ SharePoint): não precisa de licença premium nem de app registrado pela TI.
 | Período | `periodo` |
 | Departamento | `departamento` |
 | Hora | `hora_iso` (coluna de data e hora) ou `hora` (coluna de texto) |
+| Observações | `observacoes` |
 
 5. **Salvar**. Faça um registro no app e espere até 30 minutos; acompanhe em **Histórico de execuções**.
 
@@ -109,6 +110,9 @@ Esquema (máquinas individuais):
     },
     "secao": {
       "type": "string"
+    },
+    "observacoes": {
+      "type": "string"
     }
   }
 }
@@ -137,6 +141,7 @@ Mais fácil: no fluxo pronto, **Salvar como** e troque:
 | Filtro | `filtro` |
 | Responsável | `responsavel` |
 | ID_Unico | `id_unico` |
+| Tanque | `tanque` (sempre vem; usinagem sem tanque escolhido = `Tanque 1`) |
 | Hora | `hora_iso` (coluna de data e hora) ou `hora` (coluna de texto) |
 
 Esquema (Central de Fluidos):
@@ -223,8 +228,16 @@ Esquema (Central de Fluidos):
 Os textos seguem o formato das listas antigas: Departamento `BR-SC-JGS-WEL-10-M1:DEP Usinagem Eixos` /
 `BR-SC-JGS-WEL-10-M1:DEP Usinagem de Fundidos`; tipo `Ecocool SYN 6002`, `Ecocool S-SYN 2001`,
 `Houghto 5089`, `MQL`, `DIAGRIND 535/25 AVEX`, `Microcut 515 FW`; Período `1° Turno` nas máquinas e
-`1º turno` na Central. Campos extras que as listas antigas não têm: `secao` (Fundidos I / II), `tanque` (tanque da Central, só aparece quando a usinagem tem tanques), `rolos` e `metros_rolo` (só no filtro: o `consumo` já vem em **metros** = rolos × metros por rolo),
+`1º turno` na Central. Campos extras que as listas antigas não têm: `secao` (Fundidos I / II), `tanque` (tanque da Central; quando a usinagem tem um tanque só ou nenhum cadastrado, vem `Tanque 1`), `rolos` e `metros_rolo` (só no filtro: o `consumo` já vem em **metros** = rolos × metros por rolo),
 `custo_total` e `id_app` (número do registro no app) — crie colunas para eles se quiser guardar.
+
+## Organização sugerida
+
+- Dois fluxos, com estes nomes: **Central-Dados → Máquinas Individuais** e **Central-Dados → Central de Fluidos**.
+- Renomeie as etapas (⋯ › Renomear) para achar fácil: *Novo registro no app* (gatilho), *Ler dados do registro* (Analisar JSON), *Criar na lista* (Criar item).
+- Quando o app ganhar campo novo: atualize só o **Esquema** do Analisar JSON (cole o desta página) e mapeie a coluna nova no Criar item. O resto não muda.
+- Trocou a `FEED_KEY` no Cloudflare? Troque a URL do gatilho **nos dois fluxos**.
+- Confira de vez em quando o **Histórico de execuções**: execução vermelha → abra, veja a etapa que falhou, corrija e use **Reenviar**.
 
 ## Se der erro
 

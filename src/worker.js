@@ -125,6 +125,7 @@ async function validaMI(env, b, atual) {
     ph: o.ph ? faixa('O pH', b.ph, PH) : null,
     reposicao: naoNegativo('A reposição', b.reposicao),
     turno: turno(b.turno),
+    observacoes: texto(b.observacoes === undefined ? atual?.observacoes : b.observacoes, 1000) || null,
   };
   // preço por litro: o do CT no momento; numa edição, mantém o antigo se nada mudou
   v.preco = atual && mesmoCT && atual.preco > 0 ? atual.preco : (cad?.preco ?? atual?.preco ?? 0);
@@ -319,9 +320,10 @@ async function feed(env, url, qual) {
       concentracao: x.concentracao, reposicao_oleo: x.reposicao, ph: x.ph, custo_produto: x.preco,
       custo_total: custo(x.reposicao), mql: x.tipo === 'mql' ? 'Sim' : 'Não', tipo: oleoPorId(x.tipo)?.tipo === 'DIAGRIND 535/25 AVEX' ? 'DIAGRIND 535/25 AVEX' : oleoPorId(x.tipo)?.nome || x.tipo,
       responsavel: x.responsavel, periodo: x.turno, departamento: DEP_SP[x.departamento] || x.departamento, secao: SECOES[x.secao] || '',
+      observacoes: x.observacoes,
     } : {
       id_app: x.id, id_unico: `central-dados-cf-${x.id}`, data: x.data, data_br: br(x.data), hora: horaBR(x.criado_em), periodo: periodoCF(x.turno),
-      ph: x.ph, concentracao: x.concentracao, departamento: DEP_SP[x.departamento] || x.departamento, secao: SECOES[x.secao] || '', tanque: x.tanque,
+      ph: x.ph, concentracao: x.concentracao, departamento: DEP_SP[x.departamento] || x.departamento, secao: SECOES[x.secao] || '', tanque: x.tanque || 'Tanque 1', // usinagem com um tanque só: Tanque 1
       observacoes: x.observacoes, produto: x.produto, desc_produto: x.descricao, consumo: x.consumo, rolos: x.rolos, metros_rolo: x.metros_rolo, custo: x.preco,
       custo_total: custo(x.consumo), filtro: 1, responsavel: x.responsavel,
     };
@@ -454,7 +456,7 @@ async function api(req, env, url) {
   // ---- máquinas individuais ----
   if (seg[0] === 'mi') {
     if (m === 'GET' && seg.length === 1) {
-      const f = filtros(url, ['ct', 'responsavel'], u);
+      const f = filtros(url, ['ct', 'responsavel', 'observacoes'], u);
       const tipo = url.searchParams.get('tipo');
       if (!oleoPorId(tipo)) falha(400, 'Tipo de óleo inválido.');
       f.where.push('tipo = ?'); f.args.push(tipo);
@@ -472,8 +474,8 @@ async function api(req, env, url) {
       const cid = texto(b.cliente_id, 64) || null;
       const ja = await jaEnviado(env, 'registros_mi', cid); if (ja) return json(ja);
       const v = await validaMI(env, b);
-      const r = await semDuplicar(env, 'registros_mi', cid, () => env.DB.prepare(`INSERT INTO registros_mi (tipo, departamento, secao, data, ct, concentracao, ph, reposicao, preco, turno, responsavel, usuario_id, cliente_id, criado_em)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(v.tipo, v.departamento, v.secao, v.data, v.ct, v.concentracao, v.ph, v.reposicao, v.preco, v.turno, u.nome, u.id, cid, agora()).first());
+      const r = await semDuplicar(env, 'registros_mi', cid, () => env.DB.prepare(`INSERT INTO registros_mi (tipo, departamento, secao, data, ct, concentracao, ph, reposicao, preco, turno, observacoes, responsavel, usuario_id, cliente_id, criado_em)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(v.tipo, v.departamento, v.secao, v.data, v.ct, v.concentracao, v.ph, v.reposicao, v.preco, v.turno, v.observacoes, u.nome, u.id, cid, agora()).first());
       return json(r, 201);
     }
     const id = +seg[1];
@@ -485,8 +487,8 @@ async function api(req, env, url) {
     if (m === 'PUT' && seg.length === 2) {
       if (atual.excluido_em) falha(409, 'Esse registro foi excluído.');
       const v = await validaMI(env, { ...(await corpo(req)), tipo: atual.tipo, departamento: atual.departamento }, atual);
-      const r = await env.DB.prepare(`UPDATE registros_mi SET secao=?, data=?, ct=?, concentracao=?, ph=?, reposicao=?, preco=?, turno=?, alterado_em=? WHERE id=? RETURNING *`)
-        .bind(v.secao, v.data, v.ct, v.concentracao, v.ph, v.reposicao, v.preco, v.turno, agora(), id).first();
+      const r = await env.DB.prepare(`UPDATE registros_mi SET secao=?, data=?, ct=?, concentracao=?, ph=?, reposicao=?, preco=?, turno=?, observacoes=?, alterado_em=? WHERE id=? RETURNING *`)
+        .bind(v.secao, v.data, v.ct, v.concentracao, v.ph, v.reposicao, v.preco, v.turno, v.observacoes, agora(), id).first();
       return json(r);
     }
     if (m === 'DELETE' && seg.length === 2) {
@@ -547,13 +549,13 @@ async function api(req, env, url) {
   // ---- exportação para Excel ----
   if (m === 'GET' && p === '/api/exportar/mi.csv') {
     if (!u.admin) falha(403, 'Só o admin pode exportar.');
-    const f = filtros(url, ['ct', 'responsavel'], u);
+    const f = filtros(url, ['ct', 'responsavel', 'observacoes'], u);
     const tipo = url.searchParams.get('tipo');
     if (tipo) { if (!oleoPorId(tipo)) falha(400, 'Tipo de óleo inválido.'); f.where.push('tipo = ?'); f.args.push(tipo); }
     const r = await env.DB.prepare(`SELECT * FROM registros_mi WHERE ${f.where.join(' AND ')} ORDER BY data, id`).bind(...f.args).all();
     return csv(`maquinas-individuais-${f.dep}${tipo ? '-' + tipo : ''}.csv`,
-      ['ID', 'Data', 'Óleo', 'CT', 'Concentração (%)', 'pH', 'Reposição (L)', 'Preço (R$/L)', 'Custo (R$)', 'Turno', 'Responsável', 'Departamento', 'Seção', 'Criado em'],
-      r.results.map((x) => [x.id, x.data, oleoPorId(x.tipo)?.nome || x.tipo, x.ct, x.concentracao, x.ph, x.reposicao, x.preco, +(x.reposicao * x.preco).toFixed(2), x.turno, x.responsavel, DEPARTAMENTOS[x.departamento]?.nome, SECOES[x.secao] || '', x.criado_em]));
+      ['ID', 'Data', 'Óleo', 'CT', 'Concentração (%)', 'pH', 'Reposição (L)', 'Preço (R$/L)', 'Custo (R$)', 'Turno', 'Observações', 'Responsável', 'Departamento', 'Seção', 'Criado em'],
+      r.results.map((x) => [x.id, x.data, oleoPorId(x.tipo)?.nome || x.tipo, x.ct, x.concentracao, x.ph, x.reposicao, x.preco, +(x.reposicao * x.preco).toFixed(2), x.turno, x.observacoes || '', x.responsavel, DEPARTAMENTOS[x.departamento]?.nome, SECOES[x.secao] || '', x.criado_em]));
   }
   if (m === 'GET' && p === '/api/exportar/cf.csv') {
     if (!u.admin) falha(403, 'Só o admin pode exportar.');

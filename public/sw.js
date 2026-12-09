@@ -1,6 +1,6 @@
 // Service worker: deixa o app abrir rápido e funcionar sem internet (as telas).
 // Os dados (/api) sempre vêm do servidor; arquivos do app: rede primeiro, cópia guardada se estiver offline.
-const CACHE = 'qualidade-oleo-v4';
+const CACHE = 'qualidade-oleo-v5';
 const ARQUIVOS = ['/', '/index.html', '/app.js', '/config.js', '/style.css', '/manifest.webmanifest',
   '/icones/icone-192.png', '/icones/icone-512.png', '/icones/apple-touch-icon.png', '/icones/favicon-32.png'];
 

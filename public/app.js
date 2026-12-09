@@ -448,6 +448,7 @@ function oilCampos(o, lista, r, maqs = []) {
     `<div class="grid2">${o.conc ? field('o-conc', 'Concentração', tNum('o-conc', r?.concentracao, '%'), 1) + '' : ''}${o.ph ? field('o-ph', 'pH', tNum('o-ph', r?.ph), 1) : ''}</div>` +
     field('o-rep', 'Reposição de óleo', tNum('o-rep', r?.reposicao, 'L')) +
     `<div class="grid2">${field('o-data', 'Data', tData('o-data', r?.data))}${r ? field('o-tur', 'Turno', sel('o-tur', TURNOS, r.turno)) : ''}</div>` +
+    field('o-obs', 'Observações', `<textarea id="o-obs" maxlength="1000" placeholder="Opcional">${esc(r?.observacoes)}</textarea>`, 0) +
     `<div class="cost"><span>Custo da reposição<small id="o-unit">Escolha o CT</small></span><b id="o-cost">—</b></div>`;
 }
 const oilRegras = (o) => [['o-ct', R.req('O CT')], ...(o.conc ? [['o-conc', R.faixa('A concentração', o.conc)]] : []), ...(o.ph ? [['o-ph', R.faixa('O pH', PH)]] : []), ['o-rep', R.pos('A reposição')], ['o-data', R.data], ...($('o-tur') ? [['o-tur', R.req('O turno')]] : [])];
@@ -464,7 +465,7 @@ const oilCusto = (lista, r, maqs = []) => () => {
   $('o-cost').textContent = p > 0 && isFinite(q) ? brl(p * q) : '—';
   $('o-unit').textContent = !val('o-ct') ? 'Escolha o CT' : p > 0 ? brl(p) + ' por litro' : 'CT sem preço cadastrado';
 };
-const oilLe = (o) => ({ data: val('o-data'), ct: val('o-ct'), concentracao: o.conc ? val('o-conc') : null, ph: o.ph ? val('o-ph') : null, reposicao: val('o-rep') });
+const oilLe = (o) => ({ data: val('o-data'), ct: val('o-ct'), concentracao: o.conc ? val('o-conc') : null, ph: o.ph ? val('o-ph') : null, reposicao: val('o-rep'), observacoes: val('o-obs') });
 
 async function vOil() {
   const o = oleoPorId(view.id);
@@ -552,16 +553,17 @@ async function vHist() {
     if (!d.registros.length) { box.innerHTML = sum + '<div class="empty">Nenhum registro neste período.</div>'; return; }
     const nS = (r) => SECOES[r.secao] || '—';
     const temTq = isCF && d.registros.some((r) => r.tanque);
-    const cab0 = isCF ? ['Data', ...(temTq ? ['Tanque'] : []), 'Turno', 'pH', 'Conc.', 'Produto', 'Consumo', 'Custo', 'Responsável', 'Obs.'] : ['Data', 'CT', ...(o.conc ? ['Conc.'] : []), ...(o.ph ? ['pH'] : []), 'Reposição', 'Turno', 'Custo', 'Responsável'];
+    const temObs = !isCF && d.registros.some((r) => r.observacoes);
+    const cab0 = isCF ? ['Data', ...(temTq ? ['Tanque'] : []), 'Turno', 'pH', 'Conc.', 'Produto', 'Consumo', 'Custo', 'Responsável', 'Obs.'] : ['Data', 'CT', ...(o.conc ? ['Conc.'] : []), ...(o.ph ? ['pH'] : []), 'Reposição', 'Turno', 'Custo', 'Responsável', ...(temObs ? ['Obs.'] : [])];
     const cab = ms ? [cab0[0], 'Usinagem', ...cab0.slice(1)] : cab0;
     const lin0 = (r) => isCF
       ? [br(r.data), ...(temTq ? [r.tanque || '—'] : []), r.turno || '—', fmt(r.ph, 1), fmt(r.concentracao, 1) + '%', r.descricao, consTxt(r), r.preco > 0 ? brl(r.consumo * r.preco) : '—', r.responsavel, r.observacoes]
-      : [br(r.data), r.ct, ...(o.conc ? [r.concentracao != null ? fmt(r.concentracao, 1) + '%' : '—'] : []), ...(o.ph ? [r.ph != null ? fmt(r.ph, 1) : '—'] : []), fmt(r.reposicao, 0) + ' L', r.turno || '—', r.preco > 0 ? brl(r.reposicao * r.preco) : '—', r.responsavel];
+      : [br(r.data), r.ct, ...(o.conc ? [r.concentracao != null ? fmt(r.concentracao, 1) + '%' : '—'] : []), ...(o.ph ? [r.ph != null ? fmt(r.ph, 1) : '—'] : []), fmt(r.reposicao, 0) + ' L', r.turno || '—', r.preco > 0 ? brl(r.reposicao * r.preco) : '—', r.responsavel, ...(temObs ? [r.observacoes || ''] : [])];
     const lin = (r) => { const l = lin0(r); return ms ? [l[0], nS(r), ...l.slice(1)] : l; };
     const tab = `<div class="card tabela"><table><thead><tr>${cab.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${d.registros.map((r) => `<tr data-id="${r.id}" tabindex="0">${lin(r).map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
     const itens = `<div class="card lista regs">${d.registros.map((r) => isCF
       ? `<button class="item" data-id="${r.id}"><div class="h"><span>${br(r.data)}${r.turno ? ' · ' + esc(r.turno) : ''}</span><span>${esc(r.descricao)} · ${esc(consTxt(r))}</span></div><div class="v">${ms ? `<span><b>${esc(nS(r))}</b></span>` : ''}${r.tanque ? `<span>Tanque <b>${esc(r.tanque)}</b></span>` : ''}<span>pH <b>${fmt(r.ph, 1)}</b></span><span>Conc. <b>${fmt(r.concentracao, 1)}%</b></span><span>${esc(r.responsavel)}</span>${r.observacoes ? `<span>“${esc(r.observacoes)}”</span>` : ''}</div></button>`
-      : `<button class="item" data-id="${r.id}"><div class="h"><span>${br(r.data)} · CT ${esc(r.ct)}</span><span>${fmt(r.reposicao, 0)} L</span></div><div class="v">${ms ? `<span><b>${esc(nS(r))}</b></span>` : ''}${r.concentracao != null ? `<span>Conc. <b>${fmt(r.concentracao, 1)}%</b></span>` : ''}${r.ph != null ? `<span>pH <b>${fmt(r.ph, 1)}</b></span>` : ''}<span>${esc(r.turno || 'sem turno')}</span><span>${esc(r.responsavel)}</span></div></button>`).join('')}</div>`;
+      : `<button class="item" data-id="${r.id}"><div class="h"><span>${br(r.data)} · CT ${esc(r.ct)}</span><span>${fmt(r.reposicao, 0)} L</span></div><div class="v">${ms ? `<span><b>${esc(nS(r))}</b></span>` : ''}${r.concentracao != null ? `<span>Conc. <b>${fmt(r.concentracao, 1)}%</b></span>` : ''}${r.ph != null ? `<span>pH <b>${fmt(r.ph, 1)}</b></span>` : ''}<span>${esc(r.turno || 'sem turno')}</span><span>${esc(r.responsavel)}</span>${r.observacoes ? `<span>“${esc(r.observacoes)}”</span>` : ''}</div></button>`).join('')}</div>`;
     box.innerHTML = sum + tab + itens;
     const abre = (id) => { const r = d.registros.find((x) => x.id === +id); !podeMexer(r) ? verRegistro(r, o) : isCF ? editaCF(r, lista) : editaOleo(o, r, lista); };
     box.querySelectorAll('[data-id]').forEach((b) => { b.onclick = () => abre(b.dataset.id); if (b.tagName === 'TR') b.onkeydown = (e) => { if (e.key === 'Enter') abre(b.dataset.id); }; });
@@ -573,7 +575,7 @@ function verRegistro(r, o) {
   const it = (k, v) => (v == null || v === '' ? '' : `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`);
   const sc = SECOES[r.secao] && multiSecao(r.departamento) ? SECOES[r.secao] : '';
   const campos = o
-    ? it('Data', br(r.data)) + it('Usinagem', sc) + it('CT', r.ct) + it('Concentração', r.concentracao != null ? fmt(r.concentracao, 1) + '%' : '') + it('pH', r.ph != null ? fmt(r.ph, 1) : '') + it('Reposição', fmt(r.reposicao, 0) + ' L') + it('Turno', r.turno) + it('Custo', r.preco > 0 ? brl(r.reposicao * r.preco) : '')
+    ? it('Data', br(r.data)) + it('Usinagem', sc) + it('CT', r.ct) + it('Concentração', r.concentracao != null ? fmt(r.concentracao, 1) + '%' : '') + it('pH', r.ph != null ? fmt(r.ph, 1) : '') + it('Reposição', fmt(r.reposicao, 0) + ' L') + it('Turno', r.turno) + it('Custo', r.preco > 0 ? brl(r.reposicao * r.preco) : '') + it('Observações', r.observacoes)
     : it('Data', br(r.data)) + it('Usinagem', sc) + it('Tanque', r.tanque) + it('Turno', r.turno) + it('pH', fmt(r.ph, 1)) + it('Concentração', fmt(r.concentracao, 1) + '%') + it('Produto', r.descricao) + it('Consumo', consTxt(r)) + it('Custo', r.preco > 0 ? brl(r.consumo * r.preco) : '') + it('Observações', r.observacoes);
   folha('Registro', `<dl class="dados" style="margin-top:0">${it('Lançado por', r.responsavel)}${campos}</dl>
     <p class="hint">Só quem fez este registro${r.responsavel ? ` (${esc(r.responsavel)})` : ''} ou o admin pode alterar ou excluir.</p>
