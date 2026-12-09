@@ -35,6 +35,7 @@ SharePoint): não precisa de licença premium nem de app registrado pela TI.
 
 | Coluna da lista | Campo do JSON |
 |---|---|
+| **Título** | `id_unico` (necessário para apagar no app quando apagar na lista) |
 | Data | `data_iso` (coluna de data) ou `data_br` (coluna de texto) |
 | CT | `ct` |
 | Concentração | `concentracao` |
@@ -59,6 +60,9 @@ Esquema (máquinas individuais):
   "properties": {
     "id_app": {
       "type": "integer"
+    },
+    "id_unico": {
+      "type": "string"
     },
     "data": {
       "type": "string"
@@ -141,6 +145,7 @@ Mais fácil: no fluxo pronto, **Salvar como** e troque:
 | Filtro | `filtro` |
 | Responsável | `responsavel` |
 | ID_Unico | `id_unico` |
+| **Título** | `id_unico` (necessário para apagar no app quando apagar na lista) |
 | Tanque | `tanque` (sempre vem; usinagem sem tanque escolhido = `Tanque 1`) |
 | Hora | `hora_iso` (coluna de data e hora) ou `hora` (coluna de texto) |
 
@@ -231,12 +236,36 @@ Os textos seguem o formato das listas antigas: Departamento `BR-SC-JGS-WEL-10-M1
 `1º turno` na Central. Campos extras que as listas antigas não têm: `secao` (Fundidos I / II), `tanque` (tanque da Central; quando a usinagem tem um tanque só ou nenhum cadastrado, vem `Tanque 1`), `rolos` e `metros_rolo` (só no filtro: o `consumo` já vem em **metros** = rolos × metros por rolo),
 `custo_total` e `id_app` (número do registro no app) — crie colunas para eles se quiser guardar.
 
+## 4. Apagou na lista → apaga no app
+
+Um fluxo por lista. Item apagado na lista vai para a lixeira do histórico do app (o admin pode
+restaurar). Usa só conectores padrão: o gatilho de exclusão do SharePoint e a ação RSS, que chama o app.
+
+**Requisito:** a conta dona do fluxo precisa ser **administradora do site** (site collection admin).
+Em site de equipe do Teams, os **proprietários da equipe** normalmente são. Sem isso o gatilho não dispara.
+
+1. **Criar › Fluxo da nuvem automatizado** › nome "Central-Dados ← apagados (Máquinas Individuais)".
+2. Gatilho **SharePoint › Quando um item é excluído** (*When an item is deleted*): mesmo site e lista do fluxo de criação.
+3. **+ Nova etapa › RSS › Listar todos os itens do feed RSS** (*List all RSS feed items*).
+   No campo **URL do feed RSS**, clique em **fx** (expressão) e cole (troque a chave):
+
+   ```
+   concat('https://central-dados.subzeromaster744.workers.dev/api/sync/excluido/mi?chave=SUA_CHAVE&id=', triggerOutputs()?['body/ID'], '&titulo=', encodeUriComponent(coalesce(triggerOutputs()?['body/Name'], '')))
+   ```
+4. **Salvar**. Para a Central de Fluidos: **Salvar como** e troque, na expressão, `/mi?` por `/cf?` e a lista no gatilho.
+
+Como o app acha o registro: pelo **Título** (`central-dados-mi-123`, preenchido pelo fluxo de criação) ou,
+no histórico importado, pelo **ID** do item na lista. Itens criados antes de o Título ser preenchido
+não têm como ser achados: apague esses direto no app. O resultado aparece na saída da ação RSS
+("Registro 123 apagado no app", "já estava apagado" ou "nenhum registro corresponde").
+
 ## Organização sugerida
 
-- Dois fluxos, com estes nomes: **Central-Dados → Máquinas Individuais** e **Central-Dados → Central de Fluidos**.
+- Quatro fluxos: **Central-Dados → Máquinas Individuais**, **Central-Dados → Central de Fluidos** (criam na lista) e
+  **Central-Dados ← apagados (Máquinas Individuais)**, **Central-Dados ← apagados (Central de Fluidos)** (apagam no app).
 - Renomeie as etapas (⋯ › Renomear) para achar fácil: *Novo registro no app* (gatilho), *Ler dados do registro* (Analisar JSON), *Criar na lista* (Criar item).
 - Quando o app ganhar campo novo: atualize só o **Esquema** do Analisar JSON (cole o desta página) e mapeie a coluna nova no Criar item. O resto não muda.
-- Trocou a `FEED_KEY` no Cloudflare? Troque a URL do gatilho **nos dois fluxos**.
+- Trocou a `FEED_KEY` no Cloudflare? Troque a chave **nos quatro fluxos** (URL do gatilho e expressão da ação RSS).
 - Confira de vez em quando o **Histórico de execuções**: execução vermelha → abra, veja a etapa que falhou, corrija e use **Reenviar**.
 
 ## Se der erro

@@ -308,6 +308,29 @@ const horaBR = (iso) => {
 const br = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '');
 const periodoCF = (t) => String(t || '').replace(/^(\d)° Turno$/, '$1º turno');
 const xml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+// Item apagado na lista do SharePoint → apaga também no app (vai para a lixeira do histórico).
+// Chamado pelo Power Automate com a ação RSS "Listar todos os itens do feed RSS" (conector padrão, sem premium),
+// por isso responde em RSS. Parâmetros: chave (FEED_KEY), id (ID do item na lista), titulo (Título do item).
+// Acha o registro pelo Título "central-dados-mi-123" (itens criados pelo fluxo) ou pelo ID da lista (histórico importado).
+async function excluidoNaLista(env, url, qual) {
+  if (!env.FEED_KEY) falha(403, 'Sincronização desligada. Configure o Secret FEED_KEY na Cloudflare.');
+  if (!(await igual(url.searchParams.get('chave') || '', env.FEED_KEY))) falha(401, 'Chave inválida.');
+  const tabela = qual === 'mi' ? 'registros_mi' : 'registros_cf';
+  const titulo = (url.searchParams.get('titulo') || '').trim(), spId = (url.searchParams.get('id') || '').trim();
+  const pelo = titulo.match(new RegExp(`^central-dados-${qual}-(\\d+)$`));
+  let alvo = null;
+  if (pelo) alvo = await env.DB.prepare(`SELECT id, excluido_em FROM ${tabela} WHERE id = ?`).bind(+pelo[1]).first();
+  if (!alvo && /^\d+$/.test(spId)) alvo = await env.DB.prepare(`SELECT id, excluido_em FROM ${tabela} WHERE origem = ?`).bind(`sp-${qual}:${spId}`).first();
+  let msg;
+  if (!alvo) msg = 'Nenhum registro do app corresponde a este item da lista (nada foi apagado).';
+  else if (alvo.excluido_em) msg = `Registro ${alvo.id} já estava apagado no app.`;
+  else {
+    await env.DB.prepare(`UPDATE ${tabela} SET excluido_em = ? WHERE id = ?`).bind(agora(), alvo.id).run();
+    msg = `Registro ${alvo.id} apagado no app.`;
+  }
+  const corpo = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Central-Dados · sincronização</title><link>${xml(url.origin + '/')}</link><description>${xml(msg)}</description><item><title>${xml(msg)}</title><guid isPermaLink="false">sync-${qual}-${xml(spId || titulo)}-${Date.now()}</guid><pubDate>${new Date().toUTCString()}</pubDate><description>${xml(msg)}</description></item></channel></rss>`;
+  return new Response(corpo, { headers: { 'content-type': 'application/rss+xml; charset=utf-8', 'cache-control': 'no-store' } });
+}
 async function feed(env, url, qual) {
   if (!env.FEED_KEY) falha(403, 'Feed desligado. Configure o Secret FEED_KEY na Cloudflare.');
   if (!(await igual(url.searchParams.get('chave') || '', env.FEED_KEY))) falha(401, 'Chave do feed inválida.');
@@ -316,7 +339,7 @@ async function feed(env, url, qual) {
   const itens = r.results.map((x) => {
     const custo = (q) => +(q * (x.preco || 0)).toFixed(2);
     const dados = qual === 'mi' ? {
-      id_app: x.id, data: x.data, data_br: br(x.data), hora: horaBR(x.criado_em), ct: x.ct,
+      id_app: x.id, id_unico: `central-dados-mi-${x.id}`, data: x.data, data_br: br(x.data), hora: horaBR(x.criado_em), ct: x.ct,
       concentracao: x.concentracao, reposicao_oleo: x.reposicao, ph: x.ph, custo_produto: x.preco,
       custo_total: custo(x.reposicao), mql: x.tipo === 'mql' ? 'Sim' : 'Não', tipo: oleoPorId(x.tipo)?.tipo === 'DIAGRIND 535/25 AVEX' ? 'DIAGRIND 535/25 AVEX' : oleoPorId(x.tipo)?.nome || x.tipo,
       responsavel: x.responsavel, periodo: x.turno, departamento: DEP_SP[x.departamento] || x.departamento, secao: SECOES[x.secao] || '',
@@ -351,6 +374,7 @@ async function api(req, env, url) {
 
   // ---- feed RSS para o Power Automate levar os registros às listas do SharePoint ----
   if (m === 'GET' && (p === '/api/feed/mi' || p === '/api/feed/cf')) return feed(env, url, p.endsWith('/mi') ? 'mi' : 'cf');
+  if (m === 'GET' && (p === '/api/sync/excluido/mi' || p === '/api/sync/excluido/cf')) return excluidoNaLista(env, url, p.endsWith('/mi') ? 'mi' : 'cf');
 
   // ---- login ----
   if (p === '/api/login' && m === 'POST') {
