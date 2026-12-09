@@ -77,10 +77,12 @@ async function baixar(path, nome) {
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   } catch (e) { toast(e.message, null, true); }
 }
-const cts = async (dep, novo) => (!novo && cache['cts' + dep]) || (cache['cts' + dep] = await api('/api/cts?dep=' + dep));
-const precos = async (dep, novo) => (!novo && cache['pr' + dep]) || (cache['pr' + dep] = await api('/api/precos?dep=' + dep));
-const tanques = async (dep, novo) => (!novo && cache['gr' + dep]) || (cache['gr' + dep] = await api('/api/tanques?dep=' + dep));
-const rolosDe = async (dep, novo) => (!novo && cache['ro' + dep]) || (cache['ro' + dep] = await api('/api/rolos?dep=' + dep));
+// guarda a promessa: dois pedidos iguais ao mesmo tempo viram uma ida ao servidor só; erro não fica guardado
+const lembra = (k, f, novo) => (!novo && cache[k]) || (cache[k] = f().catch((e) => { delete cache[k]; throw e; }));
+const cts = (dep, novo) => lembra('cts' + dep, () => api('/api/cts?dep=' + dep), novo);
+const precos = (dep, novo) => lembra('pr' + dep, () => api('/api/precos?dep=' + dep), novo);
+const tanques = (dep, novo) => lembra('gr' + dep, () => api('/api/tanques?dep=' + dep), novo);
+const rolosDe = (dep, novo) => lembra('ro' + dep, () => api('/api/rolos?dep=' + dep), novo);
 // filtro: lança rolos; metros = rolos × metros do rolo do tanque (se tiver) ou da usinagem
 const FILTRO = 'Filtro (m)';
 const metrosDoRolo = (gs, ro, secao, tanque) => { const t = gs.find((g) => g.secao === secao && g.nome === tanque); return t?.metros_rolo > 0 ? t.metros_rolo : ro[secao] > 0 ? ro[secao] : null; };
@@ -89,7 +91,7 @@ const nomeProd = (p) => (p === FILTRO ? 'Filtro' : p.replace(/ \(.*\)$/, ''));
 const consTxt = (r) => (r.produto === FILTRO && r.rolos != null ? `${fmtN(r.rolos)} rolo${r.rolos == 1 ? '' : 's'} · ${fmtN(r.consumo)} m` : fmt(r.consumo, 0) + ' ' + (PROD[r.produto]?.un || ''));
 const semRolo = (sc, tq) => `O admin ainda não informou quantos metros tem o rolo de filtro de ${SECOES[sc] || 'esta usinagem'}${tq ? ' · ' + tq : ''}.`;
 const tanquesDe = (gs, secao) => gs.filter((g) => g.secao === secao).map((g) => g.nome);
-const maquinas = async (dep, novo) => (!novo && cache['mq' + dep]) || (cache['mq' + dep] = await api('/api/maquinas?dep=' + dep));
+const maquinas = (dep, novo) => lembra('mq' + dep, () => api('/api/maquinas?dep=' + dep), novo);
 // "6,0 - 8,0" → [6, 8]
 const faixaDe = (t) => { const m = String(t || '').match(/(\d+(?:[.,]\d+)?)\s*[-–a]\s*(\d+(?:[.,]\d+)?)/); return m ? [num(m[1]), num(m[2])] : null; };
 const limpaCache = () => { for (const k in cache) delete cache[k]; };
@@ -219,7 +221,7 @@ back.onclick = () => { fechaFolha(); view = pilha.pop() || { v: 'menu' }; app.da
 const home = () => { pilha = []; go({ v: 'menu' }, false, 'volta'); };
 meBtn.onclick = () => go({ v: 'conta' });
 inicioBtn.onclick = () => { fechaFolha(); home(); };
-function titulo(t, sub) { ttl.innerHTML = esc(t) + (sub ? '<small>' + esc(sub) + '</small>' : ''); }
+function titulo(t, sub) { ttl.innerHTML = '<span class="tt">' + esc(t) + '</span>' + (sub ? '<small>' + esc(sub) + '</small>' : ''); document.title = t + ' · Qualidade do óleo'; }
 async function render() {
   document.body.classList.toggle('largo', view.v === 'info' || view.v === 'hist');
   if (!ME) return vLogin();
@@ -332,12 +334,12 @@ function vConta() {
   app.innerHTML = `${novo ? '' : `<div class="card pad"><div class="conta"><span class="av">${esc(ME.nome.trim()[0] || '?').toUpperCase()}</span><div><b>${esc(ME.nome)}</b><span>Usuário: ${esc(ME.login)}${ME.admin ? ' · admin' : ''}</span></div></div>
       <dl class="dados"><div><dt>Departamento</dt><dd>${esc(DEP[ME.dep]?.nome || ME.dep)}</dd></div><div><dt>Turno</dt><dd>${esc(ME.turno)}</dd></div></dl>
       <p class="hint" style="margin:0">Departamento e turno são definidos pelo admin.</p></div>`}
-    <div class="card pad${novo ? '' : ' mt2'}"><h3 style="margin-top:0">${novo ? 'Antes de começar, troque a senha provisória' : 'Trocar senha'}</h3>
+    <details class="card pad${novo ? '' : ' mt2'} dobra"${novo ? ' open' : ''}><summary><h3>${novo ? 'Antes de começar, troque a senha provisória' : 'Trocar senha'}</h3></summary>
       ${novo ? '' : field('s-atual', 'Senha atual', '<input id="s-atual" type="password" autocomplete="current-password">')}
       ${field('s-nova', 'Nova senha', '<input id="s-nova" type="password" autocomplete="new-password">', 1, 'mínimo 4 caracteres')}
       ${field('s-conf', 'Repita a nova senha', '<input id="s-conf" type="password" autocomplete="new-password">')}
-      <button class="btn" id="s-ok" style="width:100%">Salvar senha</button></div>
-    ${novo ? '' : `<div class="card pad mt2"><h3 style="margin-top:0">Aparência</h3>${field('s-tema', 'Tema', seg('s-tema', TEMAS, temaAtual()), 0)}</div>`}
+      <button class="btn" id="s-ok" style="width:100%">Salvar senha</button></details>
+    ${novo ? '' : `<div class="card pad mt2">${field('s-tema', 'Tema', seg('s-tema', TEMAS, temaAtual()), 0)}</div>`}
     <button class="btn ghost sair" id="s-sair">Sair / trocar de usuário</button>`;
   if ($('s-tema')) $('s-tema').addEventListener('change', () => aplicaTema(val('s-tema')));
   live([...(novo ? [] : [['s-atual', R.req('A senha atual')]]), ['s-nova', (v) => (v.length < 4 ? 'A senha precisa ter pelo menos 4 caracteres.' : '')], ['s-conf', (v) => (v !== val('s-nova') ? 'As senhas não são iguais.' : '')]], 's-ok');
@@ -370,18 +372,28 @@ async function vMenu() {
   const busca = async () => { const [res, lcts] = await Promise.all([Promise.all(deps.map((d) => api('/api/resumo?dep=' + d))), Promise.all(deps.map((d) => (multiSecao(d) ? cts(d) : null)))]); return { res, lcts }; };
   const chave = 'menu' + ME.id + (adm ? 'a' : '');
   let dados = cache[chave];
+  if (!dados) { try { dados = JSON.parse(localStorage.getItem('cd-' + chave)); if (dados) cache[chave] = dados; } catch {} }
   if (dados) {
     busca().then((n) => {
-      cache[chave] = n;
+      cache[chave] = n; guardaMenu(chave, n);
       if (view.v === 'menu' && !layer.firstChild && JSON.stringify(n) !== JSON.stringify(dados)) { const y = scrollY; app.classList.add('quieto'); pintaMenu(deps, adm, n); scrollTo(0, y); }
     }).catch(() => {});
-  } else dados = cache[chave] = await busca();
+  } else { dados = cache[chave] = await busca(); guardaMenu(chave, dados); }
   pintaMenu(deps, adm, dados);
+  preCarrega(deps);
+}
+const guardaMenu = (chave, d) => { try { localStorage.setItem('cd-' + chave, JSON.stringify(d)); } catch {} };
+// depois do menu, busca por trás o que os formulários usam: abrir óleo/Central fica instantâneo
+let preCarregou = '';
+function preCarrega(deps) {
+  const k = deps.join(); if (preCarregou === k) return; preCarregou = k;
+  const vai = () => deps.forEach((d) => [cts, maquinas, precos, tanques, rolosDe].forEach((f) => f(d).catch(() => {})));
+  ('requestIdleCallback' in window ? requestIdleCallback : (f) => setTimeout(f, 300))(vai);
 }
 function pintaMenu(deps, adm, { res, lcts }) {
   app.innerHTML = deps.map((d, i) => `${adm ? `<h3 class="sec">${esc(DEP[d].nome)}</h3>` : ''}${botoesDe(d, res[i], lcts[i])}`).join('') +
     `<div class="menu2"><button class="tile peq" data-go='{"v":"info"}'>Informações</button>${adm ? `<button class="tile peq" data-go='{"v":"admin"}'>Admin</button>` : ''}</div>
-    <div class="rodape"><button class="btn ghost" id="m-tema">${temaEfetivo() === 'dark' ? 'Modo claro' : 'Modo escuro'}</button><button class="btn ghost sair" id="m-sair">Sair / trocar de usuário</button></div>`;
+    <div class="rodape"><button class="btn ghost" id="m-tema">${temaEfetivo() === 'dark' ? '☀ Modo claro' : '☾ Modo escuro'}</button><button class="btn ghost sair" id="m-sair">Sair</button></div>`;
   $('m-tema').onclick = () => { aplicaTema(temaEfetivo() === 'dark' ? 'light' : 'dark'); vMenu(); };
   app.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => {
     const v = JSON.parse(b.dataset.go), dep = b.dataset.dep;
@@ -467,9 +479,9 @@ function oilCampos(o, lista, r, maqs = []) {
   // na lista só o número do CT (com A/B); o nome da máquina aparece embaixo depois de escolher
   return field('o-ct', 'Máquina (CT)', sel('o-ct', opts, r?.ct, 'Escolha o CT')) + '<div id="o-maq"></div>' +
     `<div class="grid2">${o.conc ? field('o-conc', 'Concentração', tNum('o-conc', r?.concentracao, '%'), 1) + '' : ''}${o.ph ? field('o-ph', 'pH', tNum('o-ph', r?.ph), 1) : ''}</div>` +
-    field('o-rep', 'Reposição de óleo', tNum('o-rep', r?.reposicao, 'L')) +
-    `<div class="grid2">${field('o-data', 'Data', tData('o-data', r?.data))}${r ? field('o-tur', 'Turno', sel('o-tur', TURNOS, r.turno)) : ''}</div>` +
-    field('o-obs', 'Observações', `<textarea id="o-obs" maxlength="1000" placeholder="Opcional">${esc(r?.observacoes)}</textarea>`, 0) +
+    `<div class="grid2">${field('o-rep', 'Reposição', tNum('o-rep', r?.reposicao, 'L'))}${field('o-data', 'Data', tData('o-data', r?.data))}</div>` +
+    (r ? field('o-tur', 'Turno', sel('o-tur', TURNOS, r.turno)) : '') +
+    field('o-obs', 'Observações', `<textarea id="o-obs" rows="2" maxlength="1000" placeholder="Opcional">${esc(r?.observacoes)}</textarea>`, 0) +
     `<div class="cost"><span>Custo da reposição<small id="o-unit">Escolha o CT</small></span><b id="o-cost">—</b></div>`;
 }
 const oilRegras = (o) => [['o-ct', R.req('O CT')], ...(o.conc ? [['o-conc', R.faixa('A concentração', o.conc)]] : []), ...(o.ph ? [['o-ph', R.faixa('O pH', PH)]] : []), ['o-rep', R.pos('A reposição')], ['o-data', R.data], ...($('o-tur') ? [['o-tur', R.req('O turno')]] : [])];
@@ -548,13 +560,13 @@ async function vHist() {
   if (o && !depDaTela(o)) { titulo(o.nome); return foraDoDep(o.nome); }
   const D = histDep();
   const ms = multiSecao(D);
-  titulo('Histórico · ' + (isCF ? 'Central de Fluidos' : o.nome), subtitulo(D, view.sec));
+  titulo(isCF ? 'Central de Fluidos' : o.nome, 'Histórico · ' + subtitulo(D, view.sec));
   if (app.dataset.h !== view.id + D || !$('hq')) {
     app.dataset.h = view.id + D;
     app.innerHTML = `<p class="gire" aria-hidden="true">↻ Gire o celular para ver a tabela completa</p><div class="filt">${field('hq', 'Buscar', `<input id="hq" autocomplete="off" placeholder="${isCF ? 'Produto, tanque, observação ou nome' : 'CT ou nome'}" value="${esc(view.q || '')}">`, 0)}${field('hp', 'Período', seg('hp', PERIODOS, view.per ?? '30'), 0)}</div>
       ${ms ? field('hs', 'Usinagem', seg('hs', [['', 'Todas'], ...DEP[D].secoes.map((x) => [x, SECOES[x]])], view.sec || ''), 0) : ''}
       <div id="hres"><div class="load">Carregando…</div></div>
-      <div class="acoes">${isAdmin() ? '<button class="btn ghost" id="ex">Exportar Excel</button>' : ''}<button class="btn" id="nv">Novo registro</button></div>
+      <div class="acoes">${isAdmin() ? '<button class="btn ghost" id="ex">Exportar</button>' : ''}<button class="btn" id="nv">Novo registro</button></div>
       <p class="tag">${isAdmin() ? 'Toque em um registro para editar ou excluir. Mostra até 200 registros; a exportação traz todos do período.' : 'Toque em um registro para ver. Você só pode alterar ou excluir os que você lançou. Mostra até 200 registros.'}</p>`;
     let t;
     $('hq').oninput = () => { clearTimeout(t); t = setTimeout(() => { view.q = val('hq').trim(); lista(); }, 300); };
