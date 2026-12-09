@@ -189,6 +189,26 @@ setInterval(enviaFila, 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') enviaFila(); });
 
 // ---------- navegação ----------
+// Histórico no celular: gira a tela para deitada (tabela inteira) e volta ao sair.
+// Android: no app instalado gira direto; no navegador só gira em tela cheia. iPhone não permite: mostra aviso (.gire).
+let telaCheiaHist = false;
+const ehCelular = () => matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
+async function giraTela(deitada) {
+  const o = screen.orientation;
+  if (!o?.lock || !ehCelular()) return;
+  if (!deitada) {
+    try { o.unlock(); } catch {}
+    if (telaCheiaHist) { telaCheiaHist = false; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+    return;
+  }
+  if (o.type.startsWith('landscape') && !telaCheiaHist) { try { await o.lock('landscape'); } catch {} return; }
+  try { await o.lock('landscape'); return; } catch {}
+  try {
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); telaCheiaHist = true; }
+    await o.lock('landscape');
+  } catch {}
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) telaCheiaHist = false; });
 // troca de tela: a anterior fica levemente apagada enquanto carrega; a nova entra deslizando
 let renderSeq = 0, rolarTopo = false, direcao = 'vai';
 const semAnimacao = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -209,6 +229,7 @@ async function render() {
   meBtn.hidden = view.v === 'conta';
   meBtn.innerHTML = `<span class="av">${esc(ME.nome.trim()[0] || '?').toUpperCase()}</span><span class="mt">${esc(ME.nome.split(' ')[0])}${isAdmin() ? ' · admin' : ''}</span>`;
   const v = { menu: vMenu, conta: vConta, cf: vCF, oil: vOil, ok: vOk, hist: vHist, admin: vAdmin, info: vInfo }[view.v] || vMenu;
+  giraTela(view.v === 'hist'); // chamado ainda dentro do toque: o Android só deixa girar/tela cheia assim
   const seq = ++renderSeq;
   app.classList.remove('quieto'); app.classList.add('saindo');
   const lento = setTimeout(() => seq === renderSeq && document.body.classList.add('carregando'), 150);
@@ -530,7 +551,7 @@ async function vHist() {
   titulo('Histórico · ' + (isCF ? 'Central de Fluidos' : o.nome), subtitulo(D, view.sec));
   if (app.dataset.h !== view.id + D || !$('hq')) {
     app.dataset.h = view.id + D;
-    app.innerHTML = `<div class="filt">${field('hq', 'Buscar', `<input id="hq" autocomplete="off" placeholder="${isCF ? 'Produto, tanque, observação ou nome' : 'CT ou nome'}" value="${esc(view.q || '')}">`, 0)}${field('hp', 'Período', seg('hp', PERIODOS, view.per ?? '30'), 0)}</div>
+    app.innerHTML = `<p class="gire" aria-hidden="true">↻ Gire o celular para ver a tabela completa</p><div class="filt">${field('hq', 'Buscar', `<input id="hq" autocomplete="off" placeholder="${isCF ? 'Produto, tanque, observação ou nome' : 'CT ou nome'}" value="${esc(view.q || '')}">`, 0)}${field('hp', 'Período', seg('hp', PERIODOS, view.per ?? '30'), 0)}</div>
       ${ms ? field('hs', 'Usinagem', seg('hs', [['', 'Todas'], ...DEP[D].secoes.map((x) => [x, SECOES[x]])], view.sec || ''), 0) : ''}
       <div id="hres"><div class="load">Carregando…</div></div>
       <div class="acoes">${isAdmin() ? '<button class="btn ghost" id="ex">Exportar Excel</button>' : ''}<button class="btn" id="nv">Novo registro</button></div>

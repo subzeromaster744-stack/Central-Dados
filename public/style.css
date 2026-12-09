@@ -335,3 +335,21 @@ section.bloco:last-of-type{border-bottom:0}
 .fila.ruim{background:light-dark(#fde8ea,#3a1418);color:var(--red)}
 .fila button{min-height:34px;padding:2px 12px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit;font-weight:700;font-size:13px}
 .ok.guardado .mark{background:light-dark(#f1b43c,#b98418);font-size:38px}
+/* histórico: aviso para girar (só no celular em pé, quando a tela não girou sozinha) */
+.gire{display:none;margin:0 0 10px;padding:8px 12px;border-radius:10px;background:var(--soft);color:var(--blueD);font-size:14px;font-weight:700;text-align:center}
+@media (orientation:portrait) and (pointer:coarse) and (max-width:600px){.gire{display:block;animation:fade .3s .4s both}}
+/* celular deitado (histórico girado): topo e controles compactos, tabela com mais espaço */
+@media (orientation:landscape) and (max-height:500px){
+  .top{padding-top:max(4px,env(safe-area-inset-top));padding-bottom:4px}
+  .top .in{min-height:44px}
+  .top h1{font-size:18px}.top small{font-size:12px;margin-top:0}
+  .back,.inicio,.me{height:38px;min-height:38px}.back{width:38px}
+  .inicio{flex-direction:row;width:auto;padding:0 10px;font-size:13px;gap:4px}.inicio svg{width:18px;height:18px}
+  .me .mt{display:none}
+  main{padding-top:10px}
+  .filt .f{margin-bottom:8px}.filt .f>label{font-size:13px;margin-bottom:4px}
+  .filt input,.filt .seg button{min-height:40px;padding-top:6px;padding-bottom:6px}
+  .kpis{margin-bottom:8px}.kpis div{padding:6px 12px}.kpis small{font-size:12px}.kpis b{font-size:16px}
+  .acoes{position:static;padding:10px 0 calc(10px + env(safe-area-inset-bottom))}
+  .acoes .btn{min-height:44px}
+}
